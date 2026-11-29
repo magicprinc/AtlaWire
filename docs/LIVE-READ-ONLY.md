@@ -3,17 +3,20 @@
 Use this runbook to verify the installed CLI on a target deployment. It does not
 authorize writes, load tests, discovery outside the selected scopes, or credential
 migration. The default offline test suite never runs these live checks.
+This runbook describes the existing nine-check runner. For local-release
+acceptance on the installed wheel, first complete the artifact and read-only
+preflight in the [delivery plan](../.development/atlawire-delivery/PLAN.md).
 
 ## Run the nine-check gate
 
 Run [checks/live_read_only.py](../checks/live_read_only.py) from the repository root
-using the approved Python 3.15 installation. Supply the same three product URL/token
+using the approved CPython 3.14 or later installation. Supply the same three product URL/token
 pairs used by the [quickstart](AGENT-QUICKSTART.md), plus the fixture variables below.
 Inject credentials locally, not in command arguments or reports. Prefer tokens scoped
 to the fixture project, space, and repository. Never test writes on real servers.
 
 ```shell
-C:/Python315/python.exe -B checks/live_read_only.py --live
+python -P -B checks/live_read_only.py --live
 ```
 
 The runner refuses to start without `--live` and valid settings for all three products.

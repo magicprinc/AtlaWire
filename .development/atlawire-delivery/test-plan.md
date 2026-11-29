@@ -1,5 +1,7 @@
 # AtlaWire delivery test plan
 
+Historical test design. Use the [local delivery plan](PLAN.md) for current gates and commands.
+
 Companion to [the delivery plan](delivery-plan.md). These
 are instructions for the implementer, not a test result.
 

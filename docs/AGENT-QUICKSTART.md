@@ -119,9 +119,9 @@ C:/Python315/python.exe -P -B -m atlawire --describe jira.project.get
 ```
 
 The description contains the fixed method and route, the accepted path
-arguments and typed query fields, the expected response kind, a `command`
-array, and an `example.argv` you can run unchanged. Run it through the shared
-read-only adapter:
+arguments and typed query fields, the expected response kind, and a `command`
+array. Where `example.argv` is present, replace the sample identifiers with
+the intended resource. Run the operation through the shared read adapter:
 
 ```shell
 C:/Python315/python.exe -P -B -m atlawire read jira.project.get \
@@ -208,10 +208,11 @@ C:/Python315/python.exe -P -B -m atlawire jira-me --token-from-env
 In PowerShell set the same names with `$env:ATLAWIRE_JIRA_URL` and
 `$env:ATLAWIRE_JIRA_TOKEN`. Use the Confluence and Bitbucket pairs the same way.
 
-- In saved-file mode, `--base-url` or a product URL variable is an override
-  request. It is accepted only when it normalizes to that product's saved URL;
-  otherwise the command fails before any request. A saved token is never sent to
-  an override destination.
+- In saved-file mode, `--base-url` on commands that expose it is an override
+  request. Some per-product commands bind their URL variable to that option;
+  `read`, `api-get`, `api-request`, `find` and `whoami` do not use those variables
+  as saved-file overrides. An accepted override must normalize to the saved URL;
+  a mismatch is refused before sending the saved token.
 - In environment mode, omitting the URL is an error. Environment mode never
   falls back to the saved file, and one product's token is never combined with
   another product's URL.
@@ -314,14 +315,15 @@ C:/Python315/python.exe -P -B -m atlawire api-request jira POST /rest/api/2/sear
   --body '{"jql":"order by created DESC","maxResults":1}'
 ```
 
-`api-get`/`api-request` send HTTP through `atlawire.http` with a bearer header
-and no redirect following. Any standard non-administrative `/rest/` GET is
-accepted. The only read-only POSTs are Jira
-search/worklog-list, Bitbucket markup preview, and Confluence content-body
-conversion. Mutating POSTs and admin paths are rejected before a request.
+`api-get`/`api-request` use a bearer header and refuse redirects. The path
+must match a declared operation for the selected product and method.
+Both commands refuse admin operations. The registry's three semantic-read
+POSTs are Jira search/worklog lookup and Confluence content conversion.
+Confluence conversion can invoke installed macros; see the conversion section
+below before using it on a real deployment.
 
-Output is always JSON. Successful calls print the server value unchanged, `null`,
-or a JSON string for plain text. Calls are page-first: one response per call, no
+Output is JSON. Successful calls print the parsed JSON value, or `null` for
+HTTP 204. Calls are page-first: one response per call, no
 automatic full scan. An error prints one JSON object with `ok:false` and
 `error.status`, `error.code`, `error.classification`, `error.message`,
 `error.path`, `error.content_type`, `error.body`, and `error.body_json` when the

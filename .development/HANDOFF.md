@@ -1,5 +1,7 @@
 # HANDOFF — AtlaWire
 
+Historical handoff. Resume from the [local delivery plan](atlawire-delivery/PLAN.md).
+
 Передача проекта следующему агенту. Состояние на **2026-11-24**, HEAD `380244e`,
 ветка `main` в синхроне с `origin/main`, дерево имеет незакоммиченную правку Markdown
 (см. §5). Предыдущая версия этого файла описывала состояние `ff5379c` от 21.11 и

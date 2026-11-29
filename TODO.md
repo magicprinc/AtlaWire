@@ -1,5 +1,8 @@
 # TODO
 
+Historical backlog. Current scope, work and gates are in the
+[local delivery plan](.development/atlawire-delivery/PLAN.md).
+
 Prioritized, dependency-ordered plan. AtlaWire is an early implementation: unchecked items remain
 open, and no product behavior or compatibility claim is made before it is tested and recorded.
 

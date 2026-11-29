@@ -691,8 +691,8 @@ CLI печатает её второй строкой, потому что те�
   `optional_object_arrays`, `null_on_204`), `arguments`, `query_rules`, `body`, `query`,
   `query_documented`.
 - `scope`: `read` — обычное чтение, `admin` — административный или системный маршрут.
-  `read_operation` отказывает админской операции без `allow_admin=True` до любого запроса, а
-  транспорт независимо проверяет тот же путь. Чтобы оба слоя открылись, нужен явный опт-ин.
+  `read_operation` отказывает админской операции без `allow_admin=True` до запроса;
+  после опт-ина сервер отдельно проверяет права PAT.
 - у каждого query-поля есть `source`: `atlawire` — объявлено вручную (несёт ограничения),
   `server-wadl` — взято из описания API самого сервера и проверяется только по типу и длине.
 - `query_documented: bool | None` — `true`, если объявлено хотя бы одно query-поле;
@@ -706,12 +706,12 @@ CLI печатает её второй строкой, потому что те�
   query-поверхность не объявлена. `tools/check_api_surface.py` подтверждает
   обратное: **0** совпавших маршрутов, у которых сервер документирует параметр, а мы его не
   объявили.
-- Ошибки/лимиты: нечитаемый manifest просто не добавляет записей (базовые остаются).
+- Ошибки/лимиты: отсутствующий или нечитаемый manifest не позволяет загрузить реестр.
 
 **`describe_operation(operation_id: object) -> dict[str, object]`** — `operations.py:1798`
 - REST: нет (офлайн).
-- → описание одной операции плюс `command` (`atlawire read <id>`) и `example` (argv с
-  безопасными плейсхолдерами).
+- → описание одной операции плюс `command` (`atlawire read <id>`) и `example`
+  (argv для нескольких операций, подсказка для остальных).
 - Ошибки: неизвестный id/не str — `AtlaWireError(category="unknown_operation")` без эха значения.
 
 **`canonical_operations() -> list[dict[str, object]]`** — `operations.py:1811`
@@ -721,16 +721,16 @@ CLI печатает её второй строкой, потому что те�
   `example`.
 - Ошибки/лимиты: те же 3 записи, что отдаёт `--catalog` в `operations`.
 
-**`read_operation(operation_id, base_url, *, token, arguments, query=None, body=None, allow_http_loopback=False, use_library=False) -> dict[str, object] | list[object] | None`** — `operations.py:1931`
+**`read_operation(operation_id, base_url, *, token, arguments, query=None, body=None, allow_http_loopback=False, use_library=False, allow_admin=False)`**
 - REST: `{method} {base_url}{path}` выбранной операции; плейсхолдеры — из `arguments` с
   кодированием; query — только объявленные типизированные поля.
-- → сырой JSON (`dict`/`list`; `None` только для 204 `bitbucket.repository.default-branch`);
-  ровно один запрос, без пагинации.
+- → сырой JSON (`None` только для 204 `bitbucket.repository.default-branch`).
+  Автоматической пагинации нет; SDK-путь может повторить GET по своей политике.
 - Ошибки/лимиты: неизвестный id → `unknown_operation`; лишние/битые `arguments`/`query`/`body`
-  → `validation`; не-GET без `use_library=True` → `validation`; неверная форма/обязательные
-  поля ответа → `OperationShapeError` (`upstream`).
+  → `validation`; semantic-read POST автоматически использует SDK-путь;
+  неверная форма/обязательные поля ответа → `OperationShapeError` (`upstream`).
 
-**`read_binary(operation_id, base_url, *, token, arguments, destination, max_bytes=33554432, allow_http_loopback=False) -> dict[str, object]`** — `operations.py:1885`
+**`read_binary(operation_id, base_url, *, token, arguments, destination, max_bytes=33554432, allow_http_loopback=False, query=None) -> dict[str, object]`**
 - REST: один зарегистрированный binary-read (7 операций).
 - → квитанция `{"path", "bytes", "sha256", "content_type"}`; файл создаётся целиком или не
   создаётся вовсе.
@@ -739,8 +739,10 @@ CLI печатает её второй строкой, потому что те�
 
 ## SDK и транспорт (`src/atlawire/sdk.py`, `http.py`)
 
-`atlawire.sdk` — тонкий read-only HTTP-фасад без сторонних клиентов; таймауты
-`(5, 30)`, редиректы запрещены, административные и мутирующие маршруты отсекаются до запроса.
+`atlawire.sdk` — низкоуровневый HTTP-адаптер; таймауты `(5, 30)`, редиректы
+запрещены. Проверки метода и пути здесь не заменяют проверку по реестру CLI:
+адаптер принимает путь от вызывающего. Для работы агента используйте
+зарегистрированные операции и типизированные функции продуктов.
 Транспорт — `atlawire.http.new_session`: он же ставит `Authorization: Bearer`, отключает
 `trust_env` (netrc/proxy/CA) и не разворачивает redirect.
 
@@ -750,8 +752,8 @@ CLI печатает её второй строкой, потому что те�
 в разделе README «Why the transport is ours».
 
 **`client_for(product, base_url, token, *, allow_http_loopback=False) -> ApiClient`**
-- → `ApiClient(url, session, product)`; закрывает вызывающий. Продуктовых методов нет
-  вовсе: изменяющие операции недостижимы по построению, а не по фильтру.
+- → `ApiClient`; закрывает вызывающий. Публичных методов отправки запросов у
+  объекта нет. Приватные поля не являются границей изоляции.
 
 **`get_json(product, base_url, path, *, token, params=None, allow_http_loopback=False) -> object`**
 - REST: стандартный неадминистративный `GET /rest/...`; → распарсенный JSON.

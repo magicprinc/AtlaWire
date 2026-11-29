@@ -18,12 +18,14 @@ not replace opening the underlying issue, page, or file as evidence.
   operations (`atlawire operations`) are advertised. Only `jira.project.get`,
   `confluence.space.get` and `bitbucket.repository.get` are in the canonical
   `--catalog` operations list; the rest are reachable through `read <id>` and the
-  existing commands. The tool makes no server-side writes, transition execution,
-  arbitrary or mutating REST calls beyond the read-only `api-get`/`api-request`
-  layer described below (non-administrative GETs and four documented read-only
-  POSTs), profile/keyring, response caches, or MCP features. Two explicit local
-  writes exist: `login` saves one token to the credentials file, and
-  `--out` on `read`/`attachment-get` writes one new file and prints a receipt.
+  existing commands. The registry includes three semantic-read POSTs. The
+  generic CLI route guard and the lower-level Python path checks differ
+  (see [Standard REST reads](#standard-rest-reads)). Content conversion can
+  invoke installed macros and is not evidence of an effect-free deployment.
+  Two explicit local writes exist: `login` saves one token to the credentials
+  file, and `--out` on `read`/`attachment-get` publishes a new file and prints
+  a receipt. See the [delivery plan](.development/atlawire-delivery/PLAN.md)
+  for open acceptance work.
 - The package is unpublished and installed editably from this checkout. CPython
   3.14 is the tested runtime. A wheel builds offline with the pinned
   Hatchling backend; a wheel build and install into a target directory is
@@ -37,9 +39,9 @@ not replace opening the underlying issue, page, or file as evidence.
 - Local gates are green: `ruff check src tests checks tools`,
   `ruff check --select S src`, `ruff format --check src tests checks tools`, and
   `pyright src` all pass. The `tests/` and `checks/` trees still carry known typing
-  noise outside the release gate. `.github/workflows/ci.yml` runs the same gates,
-  the registry `--check` tools and the offline suite on every push; a wheel build
-  and clean install are not part of it.
+  noise outside the release gate. `.github/workflows/ci.yml` runs static checks,
+  the registry checks and the offline suite on Windows with Python 3.15 and an
+  editable install. That workflow does not verify the Python 3.14 wheel install.
 - Live read-only checks passed on one self-hosted setup on 2026-11-23
   (`checks/e2e_param_matrix_report.md`: CLI check 32/32 observations, Jira/Confluence
   CLI 22/22 steps, parameter matrix PASS=70 CAP=8 GAP=3 DEFECT=0, REST matrix 86 rows
@@ -56,8 +58,8 @@ not replace opening the underlying issue, page, or file as evidence.
   declare query fields (472 fields) and 139 declare none. `--describe` reports that
   as `query_documented: true | null`; `null` means "not reconciled with the
   versioned reference", not "the route takes no parameters", and `read` rejects
-  query values for such an operation. 152 operations also use the generic JSON
-  response shape, so their response contracts remain unverified.
+  query values for such an operation. Of the 199 required operations, 150 declare
+  generic JSON; the declared kind alone does not verify their response contracts.
 - Use JSON for exact values. TSV keeps the documented column order but escapes
   text for display; Markdown is for reading.
 
@@ -139,28 +141,25 @@ Create a read-only token here:
   HTTP 302 — a login redirect; open it in your browser.
 ```
 
-The status line is a one-request check, so a wrong address is visible before any
-typing: `404` means no token page lives at that address, and `401`/`403` means the
-page exists and needs your browser session. `--print-url` prints the address and
-exits without prompting, which is the variant an agent can run.
+The status line describes one unauthenticated page probe; it does not prove
+that PAT enrollment or the selected account will work. `--print-url` prints the
+address without prompting and requires an explicit or saved URL.
 
-It then asks for the base URL when neither `--base-url` nor a saved URL exists,
-and reads the token from a prompt without echo. The token therefore never appears
-in an argument list, in shell history, in the command's output, or in an error
-message. It is validated, checked against the product unless `--no-verify` is
-given, and written as the same `<product>_url` / `<product>_token` pair the read
-commands load. Entries for other products and unrelated keys are preserved, and a
-saved file that cannot be read as a JSON object is refused rather than
-overwritten. The file is staged beside the destination and renamed into place
-with owner-only permissions.
+Interactive setup asks for the base URL first if neither `--base-url` nor a
+saved URL is available. The owner enters the token at a hidden prompt, outside
+arguments and shell history. AtlaWire validates it and checks the product unless
+`--no-verify` is given. It then writes the `<product>_url` / `<product>_token`
+pair, preserving other products and unrelated keys. An unreadable credential
+document is refused. The file is staged beside the destination and atomically
+replaced. Use an owner-private directory: on Windows, privacy depends on
+its ACL. Run only one credential update at a time across AtlaWire and BBK.
 
 Run it in a real terminal window. A hidden prompt cannot read a pipe or a
 redirected file — on Windows it reads the console directly — so with a piped
 stdin the command refuses instead of blocking forever.
 
-Create the token with the smallest permissions that still let the agent read
-what it needs. A read-only token is what makes the read-only promise enforced by
-the server rather than only by this tool.
+Use the narrowest effective permissions that cover the required reads. A PAT
+does not by itself prove that the deployment or account forbids writes.
 
 | Product | Page path appended to the product base URL | Menu |
 | --- | --- | --- |
@@ -318,35 +317,34 @@ atlawire api-request jira POST /rest/api/2/search \
   --body '{"jql":"order by created DESC","maxResults":1}'
 ```
 
-The Python surface exports the same clients:
+For a registered read, the Python counterpart is `read_operation`:
 
 ```python
-from atlawire import client_for, get_json
+from atlawire import read_operation
 
-with client_for("jira", "https://jira.example.com", token) as client:
-    payload = get_json("jira", client.url, "/rest/api/2/myself", token=token)
+payload = read_operation(
+    "jira.project.get",
+    "https://jira.example.com",
+    token=token,
+    arguments={"projectIdOrKey": "DEMO"},
+)
 ```
 
-`client_for` returns one base URL and one read-only session. It exposes no
-product methods at all: there is no `delete`, no `put`, no `post`, and no
-per-product method such as `attach_file`. Only `get_json`, `request_json` and
-`download_to_file` reach the network, and they accept a method that
-`request_json_with_status` has already restricted to GET or one of the audited
-semantic-read POSTs. The guarantee still comes from deploying with a read-only
-token; the code boundary is the second layer.
+Prefer named operations or per-product Python readers for agent work. The
+lower-level `get_json`, `request_json` and `download_to_file` take caller-selected
+REST paths and do not apply the full declared-route guard used by the generic CLI.
+Their path/method checks do not enforce the owner's read-only policy for arbitrary
+paths. `client_for` exposes no public request methods; private implementation
+attributes are not an isolation boundary. Server-side permissions still apply.
 
-`api-get` and `api-request` speak HTTP directly through `atlawire.http`, which
-sends the bearer header, disables ambient `netrc`/proxy/CA settings, and never
-resolves a redirect. `api-get` supports any standard non-administrative GET
-path under `/rest/`. `api-request` additionally supports these documented
-read-only POSTs: Jira `/rest/api/2/search`, Jira `/rest/api/2/worklog/list`,
-Bitbucket `/rest/api/1.0/markup/preview`, and Confluence
-`/rest/api/contentbody/convert/{to}`. Mutating POSTs and administrative paths
-are rejected before a request.
+`api-get` and `api-request` use a bearer header, disable ambient `netrc`/proxy/CA
+settings, and refuse redirects. Both require a declared route for the selected
+product and method, and refuse admin operations. `api-request` also accepts the
+three declared POSTs: Jira search and worklog lookup, and Confluence content
+conversion. Confluence conversion can run deployment-specific macros.
 
-Every successful command prints valid JSON: the server's JSON value unchanged,
-`null` for an empty response, or a JSON string for a plain-text body. Each call
-is **page-first**: one API response is returned, with its own
+A successful generic JSON call returns the parsed JSON value, or `null` for
+HTTP 204. Each call is **page-first**: one API response is returned, with its own
 `start`/`limit`/`nextPageStart` metadata when present. No automatic full scan is
 performed; a returned page is not proof of completeness.
 

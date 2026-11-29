@@ -1,5 +1,7 @@
 # AtlaWire: architecture review and delivery plan
 
+Historical architecture and requirements. Execute the [local delivery plan](PLAN.md).
+
 **Verdict:** Fix the release blockers below. Continue with one installed CLI
 slice and reconcile standard read coverage in parallel. Do not treat the
 nine-method prototype, a working arbitrary-route command, or a green smoke

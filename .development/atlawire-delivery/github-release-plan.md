@@ -1,5 +1,7 @@
 # AtlaWire v0.1.0 — план релиза на GitHub (для исполнителя)
 
+Historical public-release plan. Execute the [local delivery plan](PLAN.md).
+
 Дата: 2026-11-24. База: HEAD `d40d071`, `main == origin/main`, рабочее дерево чистое
 (кроме самого файла плана — untracked до коммита владельцем), репозиторий публичный (`github.com/magicprinc/AtlaWire`, 109 коммитов).
 
