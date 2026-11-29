@@ -2176,6 +2176,90 @@ def _matches_declared(declared: str, actual: str) -> bool:
     return len(actual_segments) == len(declared_segments)
 
 
+def _declared_matches(product: str, method: str, path: str) -> list[_Operation]:
+    """Return every registered operation whose product, method and path match."""
+    wanted_method = method.upper()
+    return [
+        operation
+        for operation in _OPERATIONS.values()
+        if operation.product == product
+        and operation.method == wanted_method
+        and _matches_declared(operation.path, path)
+    ]
+
+
+def _declared_specificity(operation: _Operation) -> int:
+    """Return how many path segments of the declared template are parameters."""
+    return sum(_is_placeholder(segment) for segment in _segments(operation.path))
+
+
+def select_declared_operation(
+    product: str, method: str, path: str, *, allow_admin: bool
+) -> _Operation:
+    """Return the one declared operation a concrete path means.
+
+    A literal template wins over a template with a parameter in the same
+    position, so `/rest/api/2/issue/createmeta` is the fixed route and not the
+    issue-key read. Remaining ties are accepted only when they declare the same
+    request body: otherwise the caller cannot know which contract applies, and
+    guessing would validate a body against the wrong operation.
+    """
+    matches = _declared_matches(product, method, path)
+    if not matches:
+        raise AtlaWireError(
+            _UNDECLARED_ROUTE,
+            product=product,
+            category="validation",
+            method=method.upper(),
+            path=path,
+        )
+    if any(operation.scope == "admin" for operation in matches) and not allow_admin:
+        raise AtlaWireError(
+            ADMIN_REFUSED_MESSAGE,
+            product=product,
+            category="validation",
+            method=method.upper(),
+        )
+    best = min(_declared_specificity(operation) for operation in matches)
+    finalists = [
+        operation for operation in matches if _declared_specificity(operation) == best
+    ]
+    signatures = {
+        tuple((field.name, field.kind) for field in operation.body)
+        for operation in finalists
+    }
+    if len(signatures) > 1:
+        raise AtlaWireError(
+            "More than one declared operation matches this route with different "
+            "request contracts; use the operation's own reader.",
+            product=product,
+            category="validation",
+            method=method.upper(),
+            path=path,
+        )
+    return min(finalists, key=lambda operation: operation.id)
+
+
+def validate_generic_body(
+    product: str, method: str, path: str, body: object, *, allow_admin: bool
+) -> dict[str, object] | None:
+    """Validate a generic POST body against the operation the route means.
+
+    The generic Python facade and `api-request` keep their names and response
+    shapes, but a semantic POST now carries exactly the declared body: an extra
+    field is refused locally instead of being forwarded to the server, and the
+    operation-specific types and limits apply. GET routes have no body here.
+    """
+    operation = select_declared_operation(
+        product, method, path, allow_admin=allow_admin
+    )
+    if operation.method != "POST":
+        return None
+    if not isinstance(body, Mapping):
+        raise _invalid(_INVALID_BODY, operation)
+    return _validated_body(operation, body)
+
+
 def require_declared_route(
     product: str, method: str, path: str, *, allow_admin: bool
 ) -> None:

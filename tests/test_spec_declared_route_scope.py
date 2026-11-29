@@ -8,18 +8,26 @@ declares, and nothing else.
 
 These tests pin that rule from both sides: a declared route still works, an
 undeclared one is refused before any request, and the refusals callers already
-rely on are unchanged.
+rely on are unchanged. The public Python JSON and download entry points apply
+the same registry gate.
 """
 
+import json
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
 from click.testing import CliRunner
 
+from atlawire import sdk
 from atlawire.cli import cli
 from atlawire.http import AtlaWireError
-from atlawire.operations import list_operations, require_declared_route
+from atlawire.operations import (
+    describe_operation,
+    list_operations,
+    require_declared_route,
+    select_declared_operation,
+)
 
 TOKEN = "synthetic-scope-token"
 
@@ -37,7 +45,7 @@ def server():
             # an intermittent transport failure in the product under test.
             length = int(self.headers.get("Content-Length") or 0)
             if length:
-                self.rfile.read(length)
+                self.server.bodies.append(self.rfile.read(length))
             self.server.calls.append(self.path)
             body = b'{"ok": true}'
             self.send_response(200)
@@ -55,6 +63,7 @@ def server():
     httpd = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     httpd.daemon_threads = True
     httpd.calls = []
+    httpd.bodies = []
     thread = threading.Thread(target=httpd.serve_forever, daemon=True)
     thread.start()
     try:
@@ -183,6 +192,200 @@ def test_the_admin_refusal_is_unchanged(server, path):
     assert result.exit_code == 1
     assert "Administrative REST paths are not supported." in result.stdout
     assert httpd.calls == []
+
+
+def test_public_python_entry_points_refuse_an_unregistered_route(server, tmp_path):
+    """The generic Python readers use the same registry gate as the CLI."""
+    httpd, base = server
+    path = "/rest/api/2/synthetic/probe"
+
+    with pytest.raises(AtlaWireError) as json_refusal:
+        sdk.request_json_with_status(
+            "jira",
+            base,
+            path,
+            method="GET",
+            token=TOKEN,
+            allow_http_loopback=True,
+        )
+    with pytest.raises(AtlaWireError) as file_refusal:
+        sdk.download_to_file(
+            "jira",
+            base,
+            path,
+            token=TOKEN,
+            destination=tmp_path / "probe.bin",
+            allow_http_loopback=True,
+        )
+
+    assert json_refusal.value.category == "validation"
+    assert file_refusal.value.category == "validation"
+    assert httpd.calls == []
+    assert not (tmp_path / "probe.bin").exists()
+
+
+def test_public_python_status_refuses_a_registered_admin_read(server):
+    """The registry scope closes the gate even without a denylisted segment."""
+    httpd, base = server
+    path = "/rest/api/2/customFields"
+
+    with pytest.raises(AtlaWireError) as refused:
+        sdk.request_json_with_status(
+            "jira",
+            base,
+            path,
+            method="GET",
+            token=TOKEN,
+            allow_http_loopback=True,
+        )
+    assert refused.value.category == "validation"
+    assert httpd.calls == []
+
+    status, payload = sdk.request_json_with_status(
+        "jira",
+        base,
+        path,
+        method="GET",
+        token=TOKEN,
+        allow_http_loopback=True,
+        allow_admin=True,
+    )
+    assert (status, payload) == (200, {"ok": True})
+    assert httpd.calls == [path]
+
+
+def test_public_python_entry_points_dispatch_declared_get_and_binary_paths(
+    server, tmp_path
+):
+    """An exact identifier and an approved multi-segment file path still work."""
+    httpd, base = server
+    destination = tmp_path / "file.txt"
+
+    status, payload = sdk.request_json_with_status(
+        "jira",
+        base,
+        "/rest/api/2/project/AB",
+        method="GET",
+        token=TOKEN,
+        allow_http_loopback=True,
+    )
+    receipt = sdk.download_to_file(
+        "bitbucket",
+        base,
+        "/rest/api/1.0/projects/AB/repos/repo/raw/dir/file.txt",
+        token=TOKEN,
+        destination=destination,
+        allow_http_loopback=True,
+        allow_admin=True,
+    )
+
+    assert (status, payload) == (200, {"ok": True})
+    assert receipt[1] == len(b'{"ok": true}')
+    assert destination.read_bytes() == b'{"ok": true}'
+    assert httpd.calls == [
+        "/rest/api/2/project/AB",
+        "/rest/api/1.0/projects/AB/repos/repo/raw/dir/file.txt",
+    ]
+
+
+def test_the_unregistered_preview_post_no_longer_dispatches(server):
+    """A POST outside the registry cannot reach the server through Python."""
+    httpd, base = server
+
+    with pytest.raises(AtlaWireError) as refused:
+        sdk.request_json_with_status(
+            "bitbucket",
+            base,
+            "/rest/api/1.0/markup/preview",
+            method="POST",
+            token=TOKEN,
+            body={"raw": "synthetic"},
+            allow_http_loopback=True,
+        )
+
+    assert refused.value.category == "validation"
+    assert httpd.calls == []
+
+
+def test_a_generic_post_body_must_match_the_selected_operation(server):
+    """The generic facade forwards only the body the named reader accepts."""
+    httpd, base = server
+
+    with pytest.raises(AtlaWireError) as refused:
+        sdk.request_json(
+            "jira",
+            base,
+            "/rest/api/2/search",
+            method="POST",
+            token=TOKEN,
+            body={"example_only": True},
+            allow_http_loopback=True,
+        )
+    assert refused.value.category == "validation"
+    assert httpd.calls == []
+    assert httpd.bodies == []
+
+    payload = sdk.request_json(
+        "jira",
+        base,
+        "/rest/api/2/search",
+        method="POST",
+        token=TOKEN,
+        body={"jql": "key = DEMO-1"},
+        allow_http_loopback=True,
+    )
+
+    assert payload == {"ok": True}
+    assert httpd.calls == ["/rest/api/2/search"]
+    assert json.loads(httpd.bodies[0]) == {"jql": "key = DEMO-1"}
+
+
+def test_api_request_refuses_an_undeclared_body_before_the_request(server):
+    """The CLI keeps its envelope but never sends a rejected body."""
+    httpd, base = server
+
+    refused = _invoke(
+        "jira",
+        [
+            "api-request",
+            "jira",
+            "POST",
+            "/rest/api/2/search",
+            "--body",
+            '{"example_only": true}',
+        ],
+        base,
+    )
+
+    assert refused.exit_code == 1
+    assert json.loads(refused.stdout)["error"]["code"] == "validation_error"
+    assert httpd.calls == []
+    assert httpd.bodies == []
+
+
+def test_a_literal_route_wins_over_a_parameterised_one():
+    """`createmeta` is its own read, not an issue key that happens to match."""
+    operation = select_declared_operation(
+        "jira", "GET", "/rest/api/2/issue/createmeta", allow_admin=False
+    )
+
+    assert operation.id == "jira.issue.createmeta"
+
+
+def test_every_declared_path_selects_one_operation_with_its_own_contract():
+    """The registry is self-consistent: a seeded workspace must still run."""
+    for entry in list_operations():
+        operation = select_declared_operation(
+            entry["product"],
+            entry["method"],
+            entry["path"],
+            allow_admin=True,
+        )
+        declared = describe_operation(entry["id"])
+        assert [
+            (field["name"], field.get("type"))
+            for field in describe_operation(operation.id)["body"]
+        ] == [(field["name"], field.get("type")) for field in declared["body"]]
 
 
 def test_the_gate_is_one_function_for_callers_to_read():

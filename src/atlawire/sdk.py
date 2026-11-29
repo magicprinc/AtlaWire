@@ -1,10 +1,11 @@
 """Read-only HTTP facade for the standard product REST surface.
 
-One validated route per call, refused redirects, a bounded streamed body, one
-retry policy, and an error object that keeps the HTTP status and a sanitized
-diagnostic excerpt. The transport is [atlawire.http.new_session][], which
-already sends the bearer token and never resolves a redirect, so this module
-only adds the per-attempt retry loop and the JSON/file readers.
+One route the read-only registry declares per call, refused redirects, a bounded
+streamed body, one retry policy, and an error object that keeps the HTTP status
+and a sanitized diagnostic excerpt. The transport is
+[atlawire.http.new_session][], which already sends the bearer token and never
+resolves a redirect, so this module only adds the per-attempt retry loop and the
+JSON/file readers.
 
 The facade deliberately builds no third-party client. ``atlassian-python-api``
 was evaluated and removed: see "Why the transport is ours" in README.md.
@@ -98,14 +99,6 @@ def _supported_product(product: object) -> str | None:
     """
     return product if isinstance(product, str) and product in _PRODUCTS else None
 
-
-# Each semantic-read POST belongs to exactly one product. A Confluence
-# conversion sent through the Jira client is a product mismatch, not a read.
-_READ_ONLY_POSTS: dict[str, tuple[frozenset[str], tuple[str, ...]]] = {
-    "jira": (frozenset({"/rest/api/2/search", "/rest/api/2/worklog/list"}), ()),
-    "bitbucket": (frozenset({"/rest/api/1.0/markup/preview"}), ()),
-    "confluence": (frozenset(), ("/rest/api/contentbody/convert/",)),
-}
 
 # Shared read budgets, measured on content-decoded bytes read from the stream.
 _JSON_LIMIT = 8 * 1024 * 1024
@@ -308,10 +301,10 @@ class ApiClient:
     The session is private by convention, matching the name boundary the removed
     ``ReadOnlyClient`` proxy enforced: no public attribute leads to the raw
     ``request`` verb, so a caller reads through [get_json][], [request_json][]
-    or [download_to_file][] and those restrict the method to GET or one of the
-    audited semantic-read POSTs. Python has no private attributes, so the
-    operative guarantee remains the read-only token; this boundary is the second
-    layer, exactly as before.
+    or [download_to_file][], and those accept only a route the read-only
+    registry declares for this product and method. Python has no private
+    attributes, so the operative guarantee remains the read-only token; this
+    boundary is the second layer, exactly as before.
     """
 
     url: str
@@ -439,10 +432,12 @@ def request_json_with_status(
     allow_http_loopback: bool = False,
     allow_admin: bool = False,
 ) -> tuple[int, object]:
-    """Read one standard JSON endpoint with its HTTP status.
+    """Read one declared standard JSON endpoint with its HTTP status.
 
-    ``allow_admin`` opens the administrative path guard for a call whose
-    registered scope is admin; the registry refuses such an operation first.
+    Only a route the read-only registry declares for ``product`` and ``method``
+    reaches the transport; an undeclared route is refused before any request.
+    ``allow_admin`` opens the administrative guard for a call whose registered
+    scope is admin; without it the registry refuses such an operation.
 
     Exactly one route is requested per attempt. Redirects are refused rather
     than followed, the body is read in bounded chunks, and retries are owned
@@ -460,9 +455,7 @@ def request_json_with_status(
             category="validation",
             product=_supported_product(product),
         )
-    _validate_path(path, product=product, allow_admin=allow_admin)
-    if normalized == "POST":
-        _check_semantic_post(product, path)
+    _require_declared_route(product, normalized, path, allow_admin=allow_admin)
     if normalized == "GET" and body is not None:
         raise AtlaWireError(
             "A GET request cannot carry a JSON body.",
@@ -477,6 +470,9 @@ def request_json_with_status(
             product=_supported_product(product),
             method="POST",
         )
+    validated_body = _validated_generic_body(
+        product, normalized, path, body, allow_admin=allow_admin
+    )
 
     client = client_for(
         product, base_url, token, allow_http_loopback=allow_http_loopback
@@ -487,7 +483,7 @@ def request_json_with_status(
             normalized,
             path,
             params=_checked_params(params, product=product),
-            body=dict(body) if body is not None else None,
+            body=validated_body,
             retryable=normalized == "GET",
             product=product,
         )
@@ -515,9 +511,11 @@ def download_to_file(
     allow_http_loopback: bool = False,
     allow_admin: bool = False,
 ) -> tuple[str | None, int, str]:
-    """Read one bounded read-only response into a file and return its receipt.
+    """Read one declared bounded read-only response into a file.
 
-    The destination must not exist. Bytes are written to an exclusive sibling
+    Only a route the read-only registry declares as a GET for ``product`` is
+    read; ``allow_admin`` opens a registered admin route. The destination must
+    not exist. Bytes are written to an exclusive sibling
     temporary file and published atomically only after a complete, bounded
     read; a destination created during publication is refused, never replaced.
     On any failure the temporary file is removed and nothing is published.
@@ -540,7 +538,7 @@ def download_to_file(
             category="validation",
             product=_supported_product(product),
         )
-    _validate_path(path, product=product, allow_admin=allow_admin)
+    _require_declared_route(product, "GET", path, allow_admin=allow_admin)
     if max_bytes < 1:
         raise AtlaWireError(
             "The byte limit must be a positive integer.",
@@ -735,17 +733,6 @@ def _reject_file_echo(payload: bytes, content_type: str | None, token: str) -> N
     reject_credential_echo(payload.decode("latin-1"), tokens=(token,))
     if content_type is not None:
         reject_credential_echo(content_type, tokens=(token,))
-
-
-def _check_semantic_post(product: str, path: str) -> None:
-    exact, prefixes = _READ_ONLY_POSTS.get(product, (frozenset(), ()))
-    if path in exact or path.startswith(prefixes):
-        return
-    raise AtlaWireError(
-        "This POST endpoint is not read-only for this product.",
-        category="validation",
-        product=_supported_product(product),
-    )
 
 
 def _checked_params(
@@ -1204,6 +1191,40 @@ def _fully_unquoted(path: str) -> str:
         if next_value == decoded:
             return decoded
         decoded = next_value
+
+
+def _require_declared_route(
+    product: str, method: str, path: str, *, allow_admin: bool
+) -> None:
+    """Refuse a route the read-only registry does not declare.
+
+    The registry owns the audited product/method/path decision and the
+    administrative scope; this facade only applies it to its public entry points.
+    The import is local because [atlawire.operations][] imports this module.
+    """
+    from atlawire.operations import require_declared_route
+
+    require_declared_route(product, method, path, allow_admin=allow_admin)
+
+
+def _validated_generic_body(
+    product: str,
+    method: str,
+    path: str,
+    body: Mapping[str, object] | None,
+    *,
+    allow_admin: bool,
+) -> dict[str, object] | None:
+    """Return the body the selected operation declares, or refuse it locally.
+
+    The registry also decides which operation a path means, so a POST body is
+    checked against the same contract the named reader enforces. A GET returns
+    ``None``; its body was refused by the caller. The import stays local for the
+    same reason as [_require_declared_route][].
+    """
+    from atlawire.operations import validate_generic_body
+
+    return validate_generic_body(product, method, path, body, allow_admin=allow_admin)
 
 
 def _validate_path(
