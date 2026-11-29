@@ -376,6 +376,20 @@ def test_search_all_issues_rejects_an_empty_page_after_a_known_total(server):
     assert httpd.unexpected == []
 
 
+def test_search_all_issues_rejects_the_same_issue_on_two_pages(server):
+    httpd, base = server
+    # Two offsets that both claim ISSUE_ONE: the server overlapped pages or its
+    # result set moved. Reporting "complete" would hand back one issue twice.
+    load(httpd, 200, search_page(0, [ISSUE_ONE], 2, max_results=1))
+    load(httpd, 200, search_page(1, [ISSUE_ONE], max_results=1))
+    with pytest.raises(AtlaWireError, match="duplicate issue keys"):
+        jira.search_all_issues_with_metadata(
+            base, JQL, token=TOKEN, allow_http_loopback=True
+        )
+    assert len(httpd.calls) == 2
+    assert httpd.unexpected == []
+
+
 def test_search_all_issues_rejects_a_changed_total(server):
     httpd, base = server
     load(httpd, 200, search_page(0, [ISSUE_ONE], 3, max_results=1))

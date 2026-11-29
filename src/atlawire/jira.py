@@ -1823,6 +1823,7 @@ def _read_all_issues(
     a caller sees a cut result without an extra request.
     """
     rows: list[dict[str, object]] = []
+    seen_keys: set[str] = set()
     start = 0
     page_size = _SEARCH_ALL_PAGE_SIZE
     known_total: int | None = None
@@ -1840,6 +1841,16 @@ def _read_all_issues(
             },
         )
         issues, total, advertised = _all_issues_page(page, start=start, requested=size)
+        for issue in issues:
+            key = issue.get("key")
+            if not isinstance(key, str):
+                continue
+            # Two pages cannot both own one issue: the offsets overlapped or
+            # the server's result set moved. Returning both copies with
+            # ``complete`` would hide that, so the walk fails instead.
+            if key in seen_keys:
+                raise AtlaWireError("Jira search returned duplicate issue keys.")
+            seen_keys.add(key)
         if advertised is not None:
             page_size = min(advertised, _SEARCH_ALL_PAGE_SIZE)
         if total is not None:

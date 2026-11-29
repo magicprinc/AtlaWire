@@ -431,3 +431,205 @@ def test_an_enumeration_page_cap_is_reported_as_truncated(monkeypatch):
     assert result["truncated"] is True
     assert result["complete"] is False
     assert result["budget"]["exhausted"] is True
+
+
+def test_index_context_lines_are_leads_not_matches(monkeypatch):
+    """A row the plugin did not highlight is a file lead, not a match."""
+    monkeypatch.setattr(
+        repo_search,
+        "search_code",
+        lambda *a, **k: [
+            {
+                "project": "PRJ",
+                "repository": "alpha",
+                "file": "src/A.java",
+                "hitCount": 0,
+                "matchEvidence": "context-only",
+                "hits": [],
+                "context": [[{"line": 1, "text": "class Alpha {"}]],
+            }
+        ],
+    )
+
+    result = search_repositories(
+        "https://example.invalid",
+        "needle",
+        token=TOKEN,
+        engine="index",
+    )
+
+    assert result["rows"] == [
+        {
+            "repo": "PRJ/alpha",
+            "path": "src/A.java",
+            "line": None,
+            "text": "",
+            "text_truncated": False,
+        }
+    ]
+    assert result["complete"] is True
+
+
+def test_index_rows_do_not_promote_context_to_a_match(monkeypatch):
+    """Highlighted hits stay matches even when the plugin also sends context."""
+    monkeypatch.setattr(
+        repo_search,
+        "search_code",
+        lambda *a, **k: [
+            {
+                "project": "PRJ",
+                "repository": "alpha",
+                "file": "src/A.java",
+                "hitCount": 1,
+                "matchEvidence": "highlight",
+                "hits": [{"line": 2, "text": "int needle;"}],
+                "context": [[{"line": 1, "text": "class Alpha {"}]],
+            }
+        ],
+    )
+
+    result = search_repositories(
+        "https://example.invalid",
+        "needle",
+        token=TOKEN,
+        engine="index",
+    )
+
+    assert [(row["line"], row["text"]) for row in result["rows"]] == [
+        (2, "int needle;")
+    ]
+
+
+@pytest.mark.parametrize("option", ["path_glob", "ignore_case"])
+def test_the_index_engine_refuses_a_filter_it_cannot_apply(server, option):
+    """An explicit engine must not accept an option the plugin ignores."""
+    _state, base = server
+    arguments = {option: "*.java" if option == "path_glob" else False}
+
+    with pytest.raises(AtlaWireError, match="index engine"):
+        search_repositories(
+            base,
+            "needle",
+            token=TOKEN,
+            project="PRJ",
+            engine="index",
+            allow_http_loopback=True,
+            **arguments,
+        )
+
+
+@pytest.mark.parametrize("option", ["path_glob", "ignore_case"])
+def test_auto_routes_an_index_incompatible_option_to_bytes(server, option):
+    """`auto` keeps the requested semantics instead of dropping the option."""
+    state, base = server
+    arguments = {option: "*.java" if option == "path_glob" else False}
+
+    result = search_repositories(
+        base,
+        "needle",
+        token=TOKEN,
+        project="PRJ",
+        allow_http_loopback=True,
+        **arguments,
+    )
+
+    assert result["engine"] == "bytes"
+    assert [call for call in state.calls if call.startswith("POST ")] == []
+
+
+def test_index_limit_exactly_filled_is_complete(server):
+    """One hit with limit 1 is the whole answer, not a truncated page."""
+    _state, base = server
+
+    result = search_repositories(
+        base,
+        "needle",
+        token=TOKEN,
+        project="PRJ",
+        engine="index",
+        limit=1,
+        allow_http_loopback=True,
+    )
+
+    assert [row["line"] for row in result["rows"]] == [2]
+    assert result["status"] == "complete"
+    assert result["truncated"] is False
+
+
+def test_an_expired_budget_sends_no_further_repository_request(server, monkeypatch):
+    """Repositories past the deadline are not enumerated or opened."""
+    state, base = server
+    now = [0.0]
+    real_match = repo_search._match_rows
+
+    def match_then_expire(*args, **kwargs):
+        rows = real_match(*args, **kwargs)
+        now[0] = 2.0
+        return rows
+
+    monkeypatch.setattr(repo_search, "_monotonic", lambda: now[0])
+    monkeypatch.setattr(repo_search, "_match_rows", match_then_expire)
+
+    result = search_repositories(
+        base,
+        "needle",
+        token=TOKEN,
+        project="PRJ",
+        engine="bytes",
+        timeout_s=1.0,
+        allow_http_loopback=True,
+    )
+
+    assert [row["path"] for row in result["rows"]] == ["src/A.java"]
+    assert result["status"] == "timeout"
+    assert result["truncated"] is True
+    assert result["complete"] is False
+    assert result["repositories_scanned"] == 1
+    assert result["budget"]["repositories"] == 1
+    assert [call for call in state.calls if "/beta/" in call] == []
+
+
+def test_a_regex_cut_by_the_call_budget_keeps_earlier_hits(server, monkeypatch):
+    """The shared budget is a timeout, not a regex failure that discards rows."""
+    _state, base = server
+    calls = []
+
+    def helper(text, pattern, **kwargs):
+        calls.append(kwargs["timeout_s"])
+        if len(calls) > 1:
+            raise repo_search._HelperTimeout
+        return [2]
+
+    monkeypatch.setattr(repo_search, "_match_line_numbers", helper)
+
+    result = search_repositories(
+        base,
+        "needle",
+        token=TOKEN,
+        project="PRJ",
+        engine="bytes",
+        timeout_s=2.0,
+        regex_timeout_s=5.0,
+        allow_http_loopback=True,
+    )
+
+    assert [row["repo"] for row in result["rows"]] == ["PRJ/alpha"]
+    assert result["status"] == "timeout"
+    assert result["truncated"] is True
+
+
+@pytest.mark.parametrize("value", [float("nan"), float("inf"), float("-inf")])
+def test_a_non_finite_budget_is_refused(server, value):
+    """A NaN or infinite timeout would disable the deadline, so it is refused."""
+    _state, base = server
+
+    with pytest.raises(AtlaWireError, match="positive number"):
+        search_repositories(
+            base,
+            "needle",
+            token=TOKEN,
+            project="PRJ",
+            engine="bytes",
+            timeout_s=value,
+            allow_http_loopback=True,
+        )

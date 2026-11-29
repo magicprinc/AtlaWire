@@ -2120,8 +2120,11 @@ def repo_search_command(
     query has no regex metacharacters and no glob filter is given.
 
     ``--max-repos``, ``--max-files``, ``--max-bytes`` and ``--timeout`` bound
-    the work. A capped result carries ``status``/``truncated``/``complete``; a
-    listing, read, archive or regex failure aborts with no stdout.
+    the bytes engine; the index engine is bounded by ``--limit`` only and
+    cannot apply ``--path-glob`` or ``--case-sensitive``, so ``--engine auto``
+    sends those to bytes and an explicit index request is refused. A capped
+    result carries ``status``/``truncated``/``complete``; a listing, read,
+    archive or regex failure aborts with no stdout.
     """
     base_url, token = _product_base_url_and_token(
         "bitbucket", base_url, token_from_env, allow_http_loopback

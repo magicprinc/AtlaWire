@@ -23,6 +23,7 @@ import re
 import zipfile
 from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
+from math import isfinite
 from time import monotonic as _monotonic
 from typing import Literal, NamedTuple, TypedDict
 
@@ -90,8 +91,21 @@ LIMITATIONS: tuple[str, ...] = (
     ),
 )
 
+_INDEX_BUDGET_NOTE = (
+    "The index engine is bounded by the row limit only; repository, file, "
+    "byte and timeout budgets apply to the bytes engine."
+)
 _REGEX_META = re.compile(r"[\\^$.|?*+()\[\]{}]")
 _ZIP_ABSOLUTE = re.compile(r"^(?:/|\\\\|[A-Za-z]:)")
+
+
+class _SearchBudgetExceeded(Exception):
+    """The shared call budget, not the regex limit, ended one evaluation.
+
+    A failure caused by the caller's overall timeout keeps the rows already
+    found and reports ``status="timeout"``; only a regex that times out under a
+    healthy budget is an error.
+    """
 
 
 class RepoSearchRow(TypedDict):
@@ -183,8 +197,19 @@ def search_repositories(
     pattern = _pattern_text(query)
     base = normalize_base_url(base_url, allow_http_loopback=allow_http_loopback)
 
-    chosen = _choose_engine(engine, pattern, selected_glob, selected_path, fetch)
+    chosen = _choose_engine(
+        engine, pattern, selected_glob, selected_path, fetch, ignore_case
+    )
     if chosen == "index":
+        if selected_path is not None:
+            raise AtlaWireError(
+                "The index engine cannot filter by path; use --engine bytes."
+            )
+        if not ignore_case:
+            raise AtlaWireError(
+                "The index engine cannot prove a case-sensitive search; "
+                "use --engine bytes."
+            )
         return _index_search(
             base,
             pattern,
@@ -192,7 +217,6 @@ def search_repositories(
             project=project,
             repo_glob=selected_glob,
             limit=limit,
-            ignore_case=ignore_case,
             allow_http_loopback=allow_http_loopback,
         )
     return _bytes_search(
@@ -241,7 +265,12 @@ def _validate_int(value: object, low: int, high: int, label: str) -> None:
 
 
 def _validate_timeout(value: object) -> None:
-    if not isinstance(value, (int, float)) or isinstance(value, bool) or value <= 0:
+    if (
+        not isinstance(value, (int, float))
+        or isinstance(value, bool)
+        or not isfinite(value)
+        or value <= 0
+    ):
         raise AtlaWireError("The timeout must be a positive number.")
 
 
@@ -251,11 +280,22 @@ def _choose_engine(
     repo_glob: str | None,
     path_glob: str | None,
     fetch: str,
+    ignore_case: bool,
 ) -> Literal["index", "bytes"]:
-    """Resolve ``auto`` to one engine with a rule an agent can predict."""
+    """Resolve ``auto`` to one engine with a rule an agent can predict.
+
+    The plugin index cannot prove a case-sensitive or path-filtered answer, so
+    ``auto`` sends those requests to the bytes engine rather than silently
+    returning rows the caller excluded.
+    """
     if engine != "auto":
         return engine  # type: ignore[return-value]
-    if fetch == "archive" or repo_glob is not None or path_glob is not None:
+    if (
+        fetch == "archive"
+        or repo_glob is not None
+        or path_glob is not None
+        or not ignore_case
+    ):
         return "bytes"
     return "bytes" if _REGEX_META.search(query) else "index"
 
@@ -268,10 +308,11 @@ def _index_search(
     project: str | None,
     repo_glob: str | None,
     limit: int,
-    ignore_case: bool,
     allow_http_loopback: bool,
 ) -> RepoSearchResult:
-    page_limit = min(limit, _INDEX_LIMIT_MAX)
+    # One row beyond the requested limit separates an exact fit from a cap
+    # without a second search. The plugin's own cap still bounds the page.
+    page_limit = min(limit + 1, _INDEX_LIMIT_MAX)
     rows = search_code(
         base,
         query,
@@ -283,12 +324,17 @@ def _index_search(
     )
     result_rows: list[RepoSearchRow] = []
     repositories: set[str] = set()
+    files: set[tuple[str, str]] = set()
     for row in rows:
         repo = f"{row['project']}/{row['repository']}"
         if repo_glob is not None and not fnmatch.fnmatchcase(repo, repo_glob):
             continue
         repositories.add(repo)
-        lines = row["hits"] or [line for group in row["context"] for line in group]
+        files.add((repo, row["file"]))
+        # The plugin reports highlighted hits separately from surrounding
+        # context. Only a hit is a match; a context-only row stays the
+        # documented file lead with no line number.
+        lines = row["hits"]
         if not lines:
             result_rows.append(
                 RepoSearchRow(
@@ -320,10 +366,8 @@ def _index_search(
         status="truncated" if truncated else "complete",
         truncated=truncated,
         complete=not truncated,
-        files_scanned=len(
-            {(row["project"], row["repository"], row["file"]) for row in rows}
-        ),
-        files_eligible=len(result_rows),
+        files_scanned=len(files),
+        files_eligible=len(files),
         repositories_scanned=len(repositories),
         repositories_total=len(repositories),
         budget={
@@ -332,7 +376,7 @@ def _index_search(
             "bytes": 0,
             "exhausted": False,
         },
-        limitations=list(LIMITATIONS[:2]),
+        limitations=[*LIMITATIONS[:2], _INDEX_BUDGET_NOTE],
     )
 
 
@@ -379,7 +423,11 @@ def _bytes_search(
     selected = selected[:max_repos]
     deadline = _monotonic() + timeout_s
 
-    def run(target: tuple[str, str]) -> _RepoOutcome:
+    def run(target: tuple[str, str]) -> _RepoOutcome | None:
+        # An expired budget starts no further work: no default-branch, listing
+        # or archive request is sent for a repository that cannot be searched.
+        if _remaining(deadline) is None:
+            return None
         return _scan_repository(
             base,
             target,
@@ -404,7 +452,11 @@ def _bytes_search(
     timed_out = False
     file_capped = False
     byte_capped = False
+    started = 0
     for outcome in outcomes:
+        if outcome is None:
+            continue
+        started += 1
         rows.extend(outcome.rows)
         files_scanned += outcome.files_scanned
         files_eligible += outcome.files_eligible
@@ -412,12 +464,16 @@ def _bytes_search(
         timed_out = timed_out or outcome.timed_out
         file_capped = file_capped or outcome.file_capped
         byte_capped = byte_capped or outcome.byte_capped
+    unstarted = len(outcomes) - started
+    timed_out = timed_out or unstarted > 0
 
     truncated = (
         len(rows) > limit
         or repo_capped
         or file_capped
         or byte_capped
+        or unstarted > 0
+        or timed_out
         or reason is not None
     )
     rows = rows[:limit]
@@ -439,10 +495,10 @@ def _bytes_search(
         complete=status == "complete" and reason is None,
         files_scanned=files_scanned,
         files_eligible=files_eligible,
-        repositories_scanned=len(selected),
+        repositories_scanned=started,
         repositories_total=repositories_total,
         budget={
-            "repositories": len(selected),
+            "repositories": started,
             "files": files_scanned,
             "bytes": bytes_used,
             "exhausted": (
@@ -564,6 +620,9 @@ def _scan_files(
     deadline: float,
     allow_http_loopback: bool,
 ) -> _RepoOutcome:
+    if _remaining(deadline) is None:
+        # The budget expired before this repository's listing was requested.
+        return _outcome([], 0, 0, 0, True)
     names = list_repository_files(
         base,
         repo,
@@ -608,8 +667,8 @@ def _scan_files(
                 byte_capped = True
                 break
             scanned += 1
-            rows.extend(
-                _match_rows(
+            try:
+                matched = _match_rows(
                     repo,
                     name,
                     raw,
@@ -618,7 +677,11 @@ def _scan_files(
                     regex_timeout_s=regex_timeout_s,
                     remaining=_remaining(deadline),
                 )
-            )
+            except _SearchBudgetExceeded:
+                return _outcome(
+                    rows, scanned, eligible, bytes_used, True, file_capped, byte_capped
+                )
+            rows.extend(matched)
             if len(rows) >= SEARCH_LIMIT_MAX:
                 # The hard row cap stopped before any remaining eligible file.
                 file_capped = file_capped or index + 1 < len(selected)
@@ -645,6 +708,9 @@ def _scan_archive(
     deadline: float,
     allow_http_loopback: bool,
 ) -> _RepoOutcome:
+    if _remaining(deadline) is None:
+        # The budget expired before this repository's archive was requested.
+        return _outcome([], 0, 0, 0, True)
     data = get_repository_archive(
         base,
         project,
@@ -700,8 +766,8 @@ def _scan_archive(
                 # Binary content is out of scope for a text search.
                 continue
             scanned += 1
-            rows.extend(
-                _match_rows(
+            try:
+                matched = _match_rows(
                     repo,
                     name,
                     text,
@@ -710,7 +776,11 @@ def _scan_archive(
                     regex_timeout_s=regex_timeout_s,
                     remaining=_remaining(deadline),
                 )
-            )
+            except _SearchBudgetExceeded:
+                return _outcome(
+                    rows, scanned, eligible, bytes_used, True, file_capped, byte_capped
+                )
+            rows.extend(matched)
     return _outcome(
         rows, scanned, eligible, bytes_used, False, file_capped, byte_capped
     )
@@ -765,6 +835,9 @@ def _match_rows(
             line_count=len(lines),
         )
     except _HelperTimeout:
+        if timeout_s < regex_timeout_s:
+            # The remaining call budget was the binding limit.
+            raise _SearchBudgetExceeded from None
         raise AtlaWireError(
             "Repository regex evaluation timed out; no result was produced."
         ) from None

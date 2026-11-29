@@ -533,9 +533,10 @@ def main(argv: list[str]) -> int:
             token=bb[1],
             project=project,
             engine="index",
+            # The plugin index cannot apply a path filter; the scoped project
+            # and small limit bound this probe instead.
             limit=20,
             max_repos=3,
-            path_glob="*.java",
         )
         assert rows["rows"] is not None, "index search has no rows"
         return f"{len(rows['rows'])} row(s)"
