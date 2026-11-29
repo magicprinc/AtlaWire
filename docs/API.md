@@ -740,9 +740,12 @@ CLI печатает её второй строкой, потому что те�
 ## SDK и транспорт (`src/atlawire/sdk.py`, `http.py`)
 
 `atlawire.sdk` — низкоуровневый HTTP-адаптер; таймауты `(5, 30)`, редиректы
-запрещены. Проверки метода и пути здесь не заменяют проверку по реестру CLI:
-адаптер принимает путь от вызывающего. Для работы агента используйте
-зарегистрированные операции и типизированные функции продуктов.
+запрещены. Он принимает только маршрут, объявленный реестром для выбранного
+продукта и метода, и то же ограничение административных операций, что и generic
+CLI; тело semantic POST проверяется по контракту выбранной операции. Query-значения
+GET по-прежнему передаются как есть, кроме audited-имён с побочным эффектом.
+Для работы агента используйте зарегистрированные операции и типизированные
+функции продуктов.
 Транспорт — `atlawire.http.new_session`: он же ставит `Authorization: Bearer`, отключает
 `trust_env` (netrc/proxy/CA) и не разворачивает redirect.
 
@@ -761,16 +764,18 @@ CLI печатает её второй строкой, потому что те�
 **`get_json_with_status(...) -> tuple[int, object]`**
 - То же, но → `(status, payload)`.
 
-**`request_json(product, base_url, path, *, method, token, params=None, body=None, allow_http_loopback=False) -> object`**
-- REST: GET или разрешённый read-only POST (Jira `/rest/api/2/search`, Jira
-  `/rest/api/2/worklog/list`, Bitbucket `/rest/api/1.0/markup/preview`, Confluence
-  `/rest/api/contentbody/convert/{to}`); → payload.
+**`request_json(product, base_url, path, *, method, token, params=None, body=None, allow_http_loopback=False, allow_admin=False) -> object`**
+- REST: GET или объявленный read-only POST (Jira `/rest/api/2/search`, Jira
+  `/rest/api/2/worklog/list`, Confluence `/rest/api/contentbody/convert/{to}`); тело
+  содержит ровно объявленные поля операции; → payload. Bitbucket
+  `/rest/api/1.0/markup/preview` не зарегистрирован и отклоняется локально.
 
 **`request_json_with_status(...) -> tuple[int, object]`**
 - То же, но → `(status, payload)`.
 
-**`download_to_file(product, base_url, path, *, token, destination, params=None, max_bytes=33554432, allow_http_loopback=False) -> tuple[str | None, int, str]`**
-- → `(content_type, bytes, sha256)`; файл публикуется атомарно, на ошибке не остаётся.
+**`download_to_file(product, base_url, path, *, token, destination, params=None, max_bytes=33554432, allow_http_loopback=False, allow_admin=False) -> tuple[str | None, int, str]`**
+- → `(content_type, bytes, sha256)`; файл публикуется атомарно, на ошибке не остаётся;
+  маршрут должен быть объявленным GET, `allow_admin` открывает admin-операцию.
 
 Публичные функции `http.py`: `normalize_base_url` (`135`), `new_session` (`153`),
 `bearer_session` (`193`), `reject_credential_echo` (`394`), `post_json_object` (`523`),

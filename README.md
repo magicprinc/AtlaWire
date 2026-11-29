@@ -331,11 +331,13 @@ payload = read_operation(
 ```
 
 Prefer named operations or per-product Python readers for agent work. The
-lower-level `get_json`, `request_json` and `download_to_file` take caller-selected
-REST paths and do not apply the full declared-route guard used by the generic CLI.
-Their path/method checks do not enforce the owner's read-only policy for arbitrary
-paths. `client_for` exposes no public request methods; private implementation
-attributes are not an isolation boundary. Server-side permissions still apply.
+lower-level `get_json`, `request_json` and `download_to_file` accept only a route
+the read-only registry declares for the selected product and method, apply the
+same administrative scope as the generic CLI, and validate a semantic POST body
+against that operation. GET query values stay passthrough, except for the audited
+side-effect names the transport refuses. `client_for` exposes no public request
+methods; private implementation attributes are not an isolation boundary.
+Server-side permissions still apply.
 
 `api-get` and `api-request` use a bearer header, disable ambient `netrc`/proxy/CA
 settings, and refuse redirects. Both require a declared route for the selected
