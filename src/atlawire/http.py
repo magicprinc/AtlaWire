@@ -370,7 +370,7 @@ def error_detail(raw: bytes | str, *, tokens: Iterable[str] = ()) -> str:
     for token in tokens:
         if isinstance(token, str) and token:
             needles.extend(_echo_needles(token))
-    if any(needle in detail for needle in needles):
+    if _contains_token(detail, tuple(needles)):
         return ""
     return detail[:_ERROR_TEXT_LIMIT]
 

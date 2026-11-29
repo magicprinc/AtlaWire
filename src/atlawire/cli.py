@@ -1626,7 +1626,9 @@ def login_command(
     hold another product's token.
     """
     try:
-        resolved_url = _login_base_url(product, base_url, allow_http_loopback)
+        resolved_url = _login_base_url(
+            product, base_url, allow_http_loopback, allow_prompt=not print_url
+        )
     except AtlaWireError as exc:
         raise click.UsageError(str(exc)) from None
     token_url = token_page_url(resolved_url, product)
@@ -1638,11 +1640,7 @@ def login_command(
     click.echo(f"Create a read-only token here:\n  {token_url}", err=True)
     click.echo(f"  {describe_token_page(token_url)}", err=True)
     if not _stdin_is_interactive():
-        raise click.ClickException(
-            "A hidden token prompt needs an interactive terminal. "
-            "Run this command in your own terminal window: a piped or "
-            "redirected stdin is never read, so the command would block."
-        )
+        raise click.ClickException(_PROMPT_NEEDS_TTY)
     click.echo(
         f"Create a token in {product}: {_LOGIN_HINTS[product]}",
         err=True,
@@ -1702,6 +1700,14 @@ _LOGIN_HINTS = {
     "confluence": "Profile picture > Settings > Personal Access Tokens",
     "jira": "Profile picture > Profile > Personal Access Tokens",
 }
+# Any prompt reads standard input, so a pipe or redirect is refused before the
+# first one: on Windows a hidden prompt would otherwise read the console and
+# block. The wording is shared by the base-URL and token prompts.
+_PROMPT_NEEDS_TTY = (
+    "A prompt needs an interactive terminal. Run this command in your own "
+    "terminal window: a piped or redirected stdin is never read, so the "
+    "command would block."
+)
 
 # The page that creates a personal access token, per product. Verified against a
 # live deployment: Jira and Confluence answer 200, and the Bitbucket servlet
@@ -1779,13 +1785,19 @@ def _classify_token_page(status: int) -> str:
 
 
 def _login_base_url(
-    product: str, base_url: str | None, allow_http_loopback: bool
+    product: str,
+    base_url: str | None,
+    allow_http_loopback: bool,
+    *,
+    allow_prompt: bool = True,
 ) -> str:
     """Return the checked URL to save against: explicit, saved, or prompted.
 
     The value is validated with the same rules as every read before it can reach
     the token-page probe, so a malformed or plain-HTTP destination is refused
-    instead of being requested.
+    instead of being requested. ``allow_prompt=False`` (the ``--print-url`` path)
+    never reads standard input: without an explicit or saved URL the command is a
+    usage error instead of an invisible prompt.
     """
     if base_url is not None:
         candidate = base_url
@@ -1795,6 +1807,12 @@ def _login_base_url(
                 product, allow_http_loopback=allow_http_loopback
             )
         except AtlaWireError:
+            if not allow_prompt:
+                raise click.UsageError(
+                    "Pass --base-url with --print-url when no saved URL exists."
+                ) from None
+            if not _stdin_is_interactive():
+                raise click.ClickException(_PROMPT_NEEDS_TTY) from None
             candidate = click.prompt(f"Base URL for {product}", err=True)
         else:
             candidate = saved.base_url
@@ -2453,15 +2471,17 @@ def _write_bytes(destination: str, payload: bytes) -> dict[str, object]:
     target = Path(destination)
     if target.exists():
         raise AtlaWireError("The destination already exists.")
-    temporary = create_temporary_file(target)
+    temporary: Path | None = None
     try:
+        temporary = create_temporary_file(target)
         with temporary.open("wb") as stream:
             stream.write(payload)
         publish_new_file(temporary, target)
     except OSError:
         raise AtlaWireError("Could not write the destination file.") from None
     finally:
-        discard_temporary_file(temporary)
+        if temporary is not None:
+            discard_temporary_file(temporary)
     return {
         "path": str(target),
         "bytes": len(payload),

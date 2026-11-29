@@ -5,6 +5,8 @@ losing them: a reader must be able to follow every destination and see every
 macro parameter. Fixtures are storage XHTML strings; no HTTP call is made.
 """
 
+import pytest
+
 from atlawire.confluence_markdown import render_page_markdown
 
 
@@ -60,6 +62,53 @@ def test_plain_xhtml_anchor_keeps_http_relative_and_mailto_destinations():
     assert "[the docs](https://example.com/a?b=1&c=2)" in markdown
     assert "[the space](/display/ARCH/Home)" in markdown
     assert "[the team](mailto:team@example.com?subject=Hello)" in markdown
+
+
+@pytest.mark.parametrize(
+    "href",
+    [
+        "javascript:alert(1)",
+        "data:text/html,<script>alert(1)</script>",
+        "vbscript:msgbox(1)",
+        "\ufeffjavascript:alert(1)",
+    ],
+)
+def test_an_active_anchor_scheme_keeps_only_its_label(href):
+    storage = f'<p>See <a href="{href}">the page</a>.</p>'
+
+    markdown = _render(storage)
+
+    assert "See the page." in markdown
+    assert "](" not in markdown
+    assert "javascript:" not in markdown
+    assert "data:" not in markdown
+    assert "vbscript:" not in markdown
+
+
+def test_an_active_url_image_keeps_only_its_alt_text():
+    storage = (
+        '<p><ac:image ac:alt="Diagram">'
+        '<ri:url ri:value="javascript:alert(1)" /></ac:image></p>'
+    )
+
+    markdown = _render(storage)
+
+    assert "Diagram" in markdown
+    assert "![" not in markdown
+    assert "javascript:" not in markdown
+
+
+def test_an_active_ri_url_link_keeps_only_its_label():
+    storage = (
+        '<p><ac:link><ri:url ri:value="data:text/html,alert(1)" />'
+        "<ac:link-body>bad</ac:link-body></ac:link></p>"
+    )
+
+    markdown = _render(storage)
+
+    assert "bad" in markdown
+    assert "](" not in markdown
+    assert "data:" not in markdown
 
 
 def test_image_renders_attachment_and_url_destinations():

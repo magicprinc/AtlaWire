@@ -9,6 +9,7 @@ from urllib.parse import urlsplit
 
 import pytest
 
+from atlawire import repo_search
 from atlawire.http import AtlaWireError
 from atlawire.repo_search import search_repositories
 
@@ -35,6 +36,7 @@ class _State:
         self.calls: list[str] = []
         self.fail_raw: str | None = None
         self.archive_override: bytes | None = None
+        self.index_hit_lines = [2]
 
 
 @pytest.fixture
@@ -59,9 +61,12 @@ def server():
                                     "project": {"key": "PRJ"},
                                     "slug": "alpha",
                                 },
-                                "hitCount": 1,
+                                "hitCount": len(state.index_hit_lines),
                                 "hitContexts": [
-                                    [{"line": 2, "text": "int <em>needle</em>;"}]
+                                    [
+                                        {"line": line, "text": "int <em>needle</em>;"}
+                                        for line in state.index_hit_lines
+                                    ]
                                 ],
                             }
                         ],
@@ -240,6 +245,29 @@ def test_index_engine_makes_one_search_request(server):
     assert result["rows"][0]["line"] == 2
 
 
+@pytest.mark.parametrize(("limit", "truncated"), [(2, True), (3, False)])
+def test_index_engine_distinguishes_clipped_lines_from_an_exact_fit(
+    server, limit, truncated
+):
+    state, base = server
+    state.index_hit_lines = [2, 4, 6]
+
+    result = search_repositories(
+        base,
+        "needle",
+        token=TOKEN,
+        project="PRJ",
+        engine="index",
+        limit=limit,
+        allow_http_loopback=True,
+    )
+
+    assert [row["line"] for row in result["rows"]] == [2, 4, 6][:limit]
+    assert result["truncated"] is truncated
+    assert result["complete"] is not truncated
+    assert result["status"] == ("truncated" if truncated else "complete")
+
+
 def test_auto_uses_index_for_a_literal_and_bytes_for_a_regex(server):
     _state, base = server
 
@@ -267,3 +295,139 @@ def test_index_engine_rejects_archive_fetch(server):
             fetch="archive",
             allow_http_loopback=True,
         )
+
+
+def test_the_hard_row_cap_reports_the_scan_as_incomplete(server, monkeypatch):
+    """A cap that stops before later files must not claim a complete result."""
+    _state, base = server
+    monkeypatch.setitem(
+        FILES,
+        "alpha",
+        {
+            "src/Big.java": "needle\n" * 1000,
+            "src/After.java": "needle\n",
+        },
+    )
+
+    result = _search(base, limit=1000, repo_glob="PRJ/alpha")
+
+    assert result["status"] == "truncated"
+    assert result["truncated"] is True
+    assert result["complete"] is False
+    assert result["files_scanned"] == 1
+    assert result["files_eligible"] == 2
+
+
+def test_the_byte_budget_keeps_rows_found_before_the_cut(server, monkeypatch):
+    """The byte budget is a cap: keep earlier rows and report the cut."""
+    _state, base = server
+    monkeypatch.setitem(
+        FILES,
+        "alpha",
+        {"src/Small.java": "needle\n", "src/Large.java": "x" * 100},
+    )
+
+    result = _search(base, max_bytes=50, repo_glob="PRJ/alpha")
+
+    assert [row["path"] for row in result["rows"]] == ["src/Small.java"]
+    assert result["files_scanned"] == 1
+    assert result["files_eligible"] == 2
+    assert result["truncated"] is True
+    assert result["complete"] is False
+    assert result["budget"]["exhausted"] is True
+
+
+def test_the_hard_row_cap_detects_more_matches_in_one_file(server, monkeypatch):
+    """An exact 1000-row page must not hide a 1001st match in the same file."""
+    _state, base = server
+    monkeypatch.setitem(FILES, "alpha", {"src/Big.java": "needle\n" * 1001})
+
+    result = _search(base, limit=1000, repo_glob="PRJ/alpha")
+
+    assert result["status"] == "truncated"
+    assert result["truncated"] is True
+    assert result["complete"] is False
+    assert len(result["rows"]) == 1000
+
+
+def test_a_deadline_expiring_during_the_last_read_is_a_timeout(monkeypatch):
+    """A read that consumes the remaining budget must not count as scanned."""
+    now = [0.0]
+    monkeypatch.setattr(repo_search, "_monotonic", lambda: now[0])
+    monkeypatch.setattr(
+        repo_search, "list_repository_files", lambda *a, **k: ["a.java"]
+    )
+
+    def read(*args, **kwargs):
+        now[0] = 10.0
+        return "needle\n"
+
+    monkeypatch.setattr(repo_search, "read_repository_file_in_session", read)
+
+    outcome = repo_search._scan_files(
+        "https://example.invalid",
+        "AB/repo",
+        "0" * 40,
+        "needle",
+        token=TOKEN,
+        path_glob=None,
+        ignore_case=True,
+        regex_timeout_s=1.0,
+        max_files=10,
+        max_bytes=1000,
+        deadline=5.0,
+        allow_http_loopback=True,
+    )
+
+    assert outcome.timed_out is True
+    assert outcome.files_scanned == 0
+
+
+def test_the_index_page_cap_is_reported_as_incomplete(monkeypatch):
+    """The index accepts at most 999 rows, so limit 1000 can still be capped."""
+    rows = [
+        {
+            "project": "PRJ",
+            "repository": "alpha",
+            "file": f"src/F{i}.java",
+            "hitCount": 1,
+            "matchEvidence": "highlight",
+            "hits": [{"line": 1, "text": "needle"}],
+            "context": [],
+        }
+        for i in range(999)
+    ]
+    monkeypatch.setattr(repo_search, "search_code", lambda *a, **k: rows)
+
+    result = search_repositories(
+        "https://example.invalid",
+        "needle",
+        token=TOKEN,
+        engine="index",
+        limit=1000,
+    )
+
+    assert result["truncated"] is True
+    assert result["complete"] is False
+
+
+def test_an_enumeration_page_cap_is_reported_as_truncated(monkeypatch):
+    """A repository listing cut by max_pages must not look complete."""
+    monkeypatch.setattr(
+        repo_search,
+        "_repository_targets",
+        lambda *a, **k: ([], "Bitbucket page limit reached"),
+    )
+
+    result = search_repositories(
+        "https://example.invalid",
+        "needle",
+        token=TOKEN,
+        engine="bytes",
+        fetch="files",
+    )
+
+    assert result["status"] == "truncated"
+    assert result["truncated"] is True
+    assert result["complete"] is False
+    assert result["budget"]["exhausted"] is True

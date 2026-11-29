@@ -234,6 +234,41 @@ def test_a_piped_stdin_is_refused_instead_of_blocking(credentials_file):
     assert not credentials_file.exists()
 
 
+def test_a_piped_base_url_prompt_is_refused_before_reading(credentials_file):
+    """No saved URL must not turn a piped stdin into an accidental answer."""
+    environment = dict(os.environ)
+    environment["PYTHONPATH"] = str(SOURCE)
+    environment["BBK_CREDENTIALS"] = str(credentials_file)
+    piped_url = "https://piped.example.com"
+
+    completed = subprocess.run(
+        [
+            sys.executable,
+            "-B",
+            "-m",
+            "atlawire",
+            "login",
+            "--product",
+            "jira",
+            "--no-verify",
+        ],
+        input=f"{piped_url}\n",
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        env=environment,
+        timeout=120,
+        check=False,
+    )
+
+    assert completed.returncode != 0
+    assert "interactive terminal" in completed.stderr
+    assert piped_url not in completed.stdout
+    assert piped_url not in completed.stderr
+    assert not credentials_file.exists()
+
+
 @pytest.mark.parametrize(
     ("product", "path"),
     [
@@ -318,3 +353,18 @@ def test_print_url_answers_without_a_prompt_or_a_terminal(
     assert payload["url"].endswith("/plugins/servlet/access-tokens/manage")
     assert "https://jira.example.com" in payload["url"]
     assert not credentials_file.exists()
+
+
+def test_print_url_without_a_url_is_a_usage_error_without_a_prompt(
+    credentials_file,
+):
+    """--print-url must not read stdin when no explicit or saved URL exists."""
+    result = CliRunner().invoke(
+        cli,
+        ["login", "--product", "jira", "--print-url"],
+        input="https://piped.example.com\n",
+    )
+
+    assert result.exit_code == 2
+    assert "Base URL for jira:" not in result.stderr
+    assert "--base-url" in result.stderr

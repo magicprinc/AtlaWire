@@ -5,8 +5,11 @@ readable label and a destination: ``ri:page`` becomes ``confluence:<title>``
 (with ``#<anchor>`` when set), ``ri:attachment`` becomes ``attachment:<name>``
 and ``ri:url`` keeps the original URL; a plain XHTML ``<a href>`` keeps its
 destination (``http(s)``, a relative path or ``mailto:``) in an ordinary link.
-An ``ac:image`` becomes a Markdown image. Macro parameters are shown next to
-the macro name, so a parameter is never dropped; a parameter whose value is a
+An external destination with any other scheme (``javascript:``, ``data:``, ...)
+keeps its label but not its destination, so the output cannot add an active
+reference. An ``ac:image`` becomes a Markdown image under the same rule. Macro
+parameters are shown next to the macro name, so a parameter is never dropped; a
+parameter whose value is a
 nested ``ri:attachment`` shows the attachment filename instead of an empty
 value. An ``info``/``note``/``warning``/``tip``/``panel`` macro keeps its whole
 body in a blockquote labelled with the panel type, and a ``status`` macro
@@ -18,6 +21,7 @@ literal fenced block.
 import re
 from dataclasses import dataclass
 from typing import cast
+from urllib.parse import urlsplit
 
 from bs4 import Tag
 
@@ -43,6 +47,9 @@ _RECURSION_FALLBACK = (
 _CODE_FALLBACK = "_Code conversion fallback: no plain-text code payload was available._"
 _UNNAMED_MACRO = "unknown"
 _UNNAMED_IMAGE = "image"
+# A plain anchor or an ri:url may only name an inert navigation target. Any
+# other scheme (javascript:, data:, vbscript:, ...) is dropped with the label.
+_SAFE_LINK_SCHEMES = frozenset({"http", "https", "mailto"})
 # Panel macros keep their whole body, so the type is visible as a label.
 _PANEL_MACROS = frozenset({"info", "note", "warning", "tip", "panel"})
 # A panel title that stays on the label line may not look like a Markdown block.
@@ -129,6 +136,8 @@ class _ConfluenceMarkdownConverter(SafeMarkdownConverter):
         if url is not None:
             value = _text_attribute(url, "ri:value")
             if value:
+                if not _is_safe_destination(value):
+                    return label
                 shown = label or _label(value)
                 return f"[{shown}]({_escaped_destination(value)})"
         user = el.find("ri:user", recursive=False)
@@ -153,17 +162,20 @@ class _ConfluenceMarkdownConverter(SafeMarkdownConverter):
         if url is not None:
             value = _text_attribute(url, "ri:value")
             if value:
+                if not _is_safe_destination(value):
+                    return alt_text
                 shown = alt_text or _UNNAMED_IMAGE
                 return f"![{shown}]({_escaped_destination(value)})"
         return alt_text
 
     def convert_a(self, el: object, text: str, parent_tags: set[str]) -> str:
-        """Keep the destination of a plain XHTML anchor as a Markdown link.
+        """Keep an inert destination of a plain XHTML anchor as a Markdown link.
 
         The shared helper drops every ``<a href>`` so fetched HTML cannot add
         active references; storage-format pages still use ordinary anchors for
         pasted links, relative paths and ``mailto:`` addresses, so this product
-        rule keeps the label together with its destination.
+        rule keeps the label together with those destinations. A scheme outside
+        that allowlist (``javascript:``, ``data:``, ...) keeps the label only.
         """
         label = text.strip()
         if not isinstance(el, Tag):
@@ -171,6 +183,8 @@ class _ConfluenceMarkdownConverter(SafeMarkdownConverter):
         href = _text_attribute(el, "href")
         if not href:
             return text
+        if not _is_safe_destination(href):
+            return label
         shown = label or _label(href)
         return f"[{shown}]({_escaped_destination(href)})"
 
@@ -179,6 +193,24 @@ def _text_attribute(tag: Tag, name: str) -> str:
     """Return one string attribute, treating missing or non-string data as absent."""
     value = tag.get(name)
     return value.strip() if isinstance(value, str) else ""
+
+
+def _is_safe_destination(value: str) -> bool:
+    """Accept only an http(s), mailto or relative destination.
+
+    The value is normalized exactly as [_escaped_destination] will render it
+    (layout controls and a BOM are removed by ``one_line``), so the scheme the
+    check sees is the scheme the output would carry. A scheme outside the
+    allowlist (``javascript:``, ``data:``, ``vbscript:`` and any other) could
+    become active when the Markdown is rendered, so the destination is dropped
+    and only the visible label survives.
+    """
+    normalized = one_line(value)
+    try:
+        scheme = urlsplit(normalized).scheme
+    except ValueError:
+        return False
+    return not scheme or scheme.lower() in _SAFE_LINK_SCHEMES
 
 
 def _escaped_destination(value: str, *, opaque: bool = False) -> str:

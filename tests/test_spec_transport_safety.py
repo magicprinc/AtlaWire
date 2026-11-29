@@ -4,14 +4,16 @@ These cases were lost when the spec suite replaced the legacy suite. They are
 deliberately narrow: each one fails on a removed or inverted guard.
 """
 
+import base64
 import gzip
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
+from click.testing import CliRunner
 
 from atlawire import sdk
-from atlawire.cli import _write_bytes
+from atlawire.cli import _write_bytes, cli
 from atlawire.http import (
     AtlaWireError,
     bearer_session,
@@ -197,3 +199,101 @@ def test_write_bytes_publishes_a_new_file(tmp_path):
     assert destination.read_bytes() == b"new bytes"
     assert receipt["bytes"] == len(b"new bytes")
     assert list(tmp_path.glob(".*.part")) == []
+
+
+def test_write_bytes_reports_a_missing_parent_directory(tmp_path):
+    destination = tmp_path / "missing" / "attachment.bin"
+
+    with pytest.raises(AtlaWireError, match="Could not write the destination file"):
+        _write_bytes(str(destination), b"new bytes")
+
+    assert not (tmp_path / "missing").exists()
+    assert list(tmp_path.rglob("*.part")) == []
+
+
+def test_attachment_get_out_reports_a_local_staging_failure(server, tmp_path):
+    state, base = server
+    state.body = b"attachment-bytes"
+    blocker = tmp_path / "blocker"
+    blocker.write_text("not a directory", encoding="utf-8")
+
+    result = CliRunner().invoke(
+        cli,
+        [
+            "attachment-get",
+            "AB/repo",
+            "a1",
+            "--out",
+            str(blocker / "out.bin"),
+            "--base-url",
+            base,
+            "--token-from-env",
+            "--allow-http-loopback",
+        ],
+        env={"ATLAWIRE_BITBUCKET_URL": base, "ATLAWIRE_BITBUCKET_TOKEN": TOKEN},
+    )
+
+    assert result.exit_code == 1
+    assert "Could not write the destination file." in result.stderr
+    assert "Traceback" not in result.stderr
+
+
+def test_sdk_error_body_drops_an_encoded_token():
+    token = "synthetic-body-redaction-token"
+    encoded = base64.b64encode(token.encode("utf-8")).decode("ascii")
+    error = sdk.SdkRequestError(
+        status=400,
+        code="http_400",
+        classification="client_error",
+        message="HTTP 400: request failed.",
+        body=f"rejected credential {encoded}",
+        content_type="application/json",
+        path="/rest/api/2/role",
+        product="jira",
+    )
+
+    document = error.to_dict(product="jira", token=token)
+
+    assert document["error"]["body"] == "[REDACTED]"
+    assert encoded not in str(document)
+
+
+def test_sdk_error_body_drops_a_json_escaped_token():
+    token = "synthetic-body-redaction-token"
+    escaped = token.replace("t", chr(92) + "u0074", 1)
+    body = '{"errorMessages":["' + escaped + '"]}'
+    error = sdk.SdkRequestError(
+        status=400,
+        code="http_400",
+        classification="client_error",
+        message="HTTP 400: request failed.",
+        body=body,
+        content_type="application/json",
+        path="/rest/api/2/role",
+        product="jira",
+    )
+
+    document = error.to_dict(product="jira", token=token)
+
+    assert document["error"]["body"] == "[REDACTED]"
+    assert document["error"]["body_json"] is None
+    assert token not in str(document)
+
+
+def test_sdk_error_body_keeps_an_unrelated_excerpt():
+    token = "synthetic-body-redaction-token"
+    body = '{"errorMessages": ["Field is invalid."]}'
+    error = sdk.SdkRequestError(
+        status=400,
+        code="http_400",
+        classification="client_error",
+        message="HTTP 400: request failed.",
+        body=body,
+        content_type="application/json",
+        path="/rest/api/2/role",
+        product="jira",
+    )
+
+    document = error.to_dict(product="jira", token=token)
+
+    assert document["error"]["body"] == body

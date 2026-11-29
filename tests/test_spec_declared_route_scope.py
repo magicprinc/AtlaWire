@@ -210,3 +210,54 @@ def test_the_registry_census_is_reachable_through_the_same_rule():
         except AtlaWireError:
             unreachable.append(entry["id"])
     assert unreachable == []
+
+
+def test_every_admin_operation_is_refused_without_allow_admin():
+    """A registered admin read is a deliberate opt-in, not a free generic GET.
+
+    The segment denylist does not cover every administrative route (for example
+    ``/rest/api/2/role``), so the registry scope itself must close the gate.
+    """
+    operations = [entry for entry in list_operations() if entry["scope"] == "admin"]
+    assert operations
+    for entry in operations:
+        with pytest.raises(AtlaWireError) as raised:
+            require_declared_route(
+                entry["product"],
+                entry["method"],
+                entry["path"],
+                allow_admin=False,
+            )
+        assert raised.value.category == "validation"
+
+
+def test_every_read_operation_stays_reachable_without_allow_admin():
+    """Tightening the gate must not hide the ordinary read surface."""
+    for entry in list_operations():
+        if entry["scope"] == "read":
+            require_declared_route(
+                entry["product"],
+                entry["method"],
+                entry["path"],
+                allow_admin=False,
+            )
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        pytest.param(["api-get", "jira", "/rest/api/2/role"], id="api-get"),
+        pytest.param(
+            ["api-request", "jira", "GET", "/rest/api/2/role"], id="api-request"
+        ),
+    ],
+)
+def test_generic_commands_refuse_a_registered_admin_operation(server, argv):
+    """The documented non-admin rule holds even without a denylisted segment."""
+    httpd, base = server
+
+    result = _invoke("jira", argv, base)
+
+    assert result.exit_code == 1, result.output
+    assert "Administrative REST paths are not supported." in result.stdout
+    assert httpd.calls == [], "an admin read must not reach the server"

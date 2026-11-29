@@ -154,6 +154,16 @@ def test_a_detail_echoing_the_token_is_dropped(server):
     assert error.detail is None
 
 
+def test_a_detail_with_a_percent_encoded_token_is_dropped(server):
+    state, base = server
+    encoded = TOKEN.replace("s", "%73", 1).encode()
+    error = _jira_error(
+        state, base, b'{"message":"Rejected credential ' + encoded + b'"}'
+    )
+
+    assert error.detail is None
+
+
 def test_adapter_layer_records_the_same_reason(server):
     state, base = server
     state.body = (

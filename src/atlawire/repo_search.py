@@ -311,7 +311,7 @@ def _index_search(
                     text_truncated=len(text) > HIT_TEXT_LIMIT,
                 )
             )
-    truncated = len(result_rows) >= limit
+    truncated = len(rows) >= page_limit or len(result_rows) > limit
     capped = result_rows[:limit]
     return RepoSearchResult(
         rows=capped,
@@ -413,7 +413,13 @@ def _bytes_search(
         file_capped = file_capped or outcome.file_capped
         byte_capped = byte_capped or outcome.byte_capped
 
-    truncated = len(rows) > limit or repo_capped or file_capped or byte_capped
+    truncated = (
+        len(rows) > limit
+        or repo_capped
+        or file_capped
+        or byte_capped
+        or reason is not None
+    )
     rows = rows[:limit]
     if timed_out and not rows:
         raise AtlaWireError(
@@ -439,7 +445,13 @@ def _bytes_search(
             "repositories": len(selected),
             "files": files_scanned,
             "bytes": bytes_used,
-            "exhausted": timed_out or repo_capped or file_capped or byte_capped,
+            "exhausted": (
+                timed_out
+                or repo_capped
+                or file_capped
+                or byte_capped
+                or reason is not None
+            ),
         },
         limitations=limitations,
     )
@@ -566,10 +578,13 @@ def _scan_files(
     rows: list[RepoSearchRow] = []
     scanned = 0
     bytes_used = 0
+    byte_capped = False
     with bearer_session(token, product="bitbucket") as session:
-        for name in selected:
+        for index, name in enumerate(selected):
             if _remaining(deadline) is None:
-                return _outcome(rows, scanned, eligible, bytes_used, True, file_capped)
+                return _outcome(
+                    rows, scanned, eligible, bytes_used, True, file_capped, byte_capped
+                )
             raw = read_repository_file_in_session(
                 session,
                 base,
@@ -579,12 +594,19 @@ def _scan_files(
                 at=commit,
                 allow_http_loopback=allow_http_loopback,
             )
+            if _remaining(deadline) is None:
+                # The read consumed the last of the budget; the file was not
+                # searched, so the scan must not count it or claim completion.
+                return _outcome(
+                    rows, scanned, eligible, bytes_used, True, file_capped, byte_capped
+                )
             payload = raw.encode("utf-8")
             bytes_used += len(payload)
             if bytes_used > max_bytes:
-                raise AtlaWireError(
-                    f"The repository search exceeds the {max_bytes}-byte budget."
-                )
+                # The byte budget is a cap, not a read failure: keep the rows
+                # already found and let the caller see the incomplete result.
+                byte_capped = True
+                break
             scanned += 1
             rows.extend(
                 _match_rows(
@@ -598,8 +620,12 @@ def _scan_files(
                 )
             )
             if len(rows) >= SEARCH_LIMIT_MAX:
+                # The hard row cap stopped before any remaining eligible file.
+                file_capped = file_capped or index + 1 < len(selected)
                 break
-    return _outcome(rows, scanned, eligible, bytes_used, False, file_capped)
+    return _outcome(
+        rows, scanned, eligible, bytes_used, False, file_capped, byte_capped
+    )
 
 
 def _scan_archive(
@@ -654,6 +680,12 @@ def _scan_archive(
                 return _outcome(rows, scanned, eligible, bytes_used, True, file_capped)
             with archive.open(info) as stream:
                 raw = stream.read(max_bytes + 1)
+            if _remaining(deadline) is None:
+                # The entry read consumed the last of the budget; it was not
+                # searched, so the scan must not count it or claim completion.
+                return _outcome(
+                    rows, scanned, eligible, bytes_used, True, file_capped, byte_capped
+                )
             if len(raw) > max_bytes:
                 raise AtlaWireError(
                     f"Archive entry exceeds the {max_bytes}-byte budget."
@@ -726,7 +758,9 @@ def _match_rows(
             text,
             pattern,
             ignore_case=ignore_case,
-            limit=SEARCH_LIMIT_MAX,
+            # One row beyond the hard cap distinguishes an exact cap from a
+            # capped file, exactly as `repo_grep` does for its hit budget.
+            limit=SEARCH_LIMIT_MAX + 1,
             timeout_s=timeout_s,
             line_count=len(lines),
         )

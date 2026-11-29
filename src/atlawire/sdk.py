@@ -33,6 +33,9 @@ from atlawire.file_publication import (
 from atlawire.http import (
     _TRANSPORT_MESSAGE,
     AtlaWireError,
+    _contains_echoed_token,
+    _contains_token,
+    _echo_needles,
     error_detail,
     new_session,
     normalize_base_url,
@@ -79,6 +82,11 @@ _ADMIN_SEGMENTS = frozenset(
         "workflowscheme",
     }
 )
+# The flag-free refusal for an administrative route. `api-get` has no
+# --allow-admin, so an administrative segment and a registered admin operation use
+# the same message: suggesting a flag the command does not take would be a dead
+# end.
+ADMIN_REFUSED_MESSAGE = "Administrative REST paths are not supported."
 _PRODUCTS = frozenset({"jira", "confluence", "bitbucket"})
 
 
@@ -182,6 +190,16 @@ class SdkRequestError(AtlaWireError):
                 parsed = _strict_json(body)
             except ValueError, RecursionError:
                 parsed = None
+        if (
+            body is not None
+            and token
+            and parsed is not None
+            # A JSON escape can hide an ASCII token from the raw wire scan; the
+            # decoded document is the representation that would be published.
+            and _contains_echoed_token(parsed, _echo_needles(token))
+        ):
+            body = "[REDACTED]"
+            parsed = None
         return {
             "ok": False,
             "product": product,
@@ -200,9 +218,17 @@ class SdkRequestError(AtlaWireError):
 
 
 def _redact(value: str | None, token: str) -> str | None:
+    """Drop an excerpt that contains any common spelling of the credential.
+
+    The literal, percent-decoded and base64 spellings the shared guard already
+    recognizes are rejected whole, so an encoded echo is not published even when
+    it is not the exact wire token.
+    """
     if value is None or not token:
         return value
-    return value.replace(token, "[REDACTED]")
+    if _contains_token(value, _echo_needles(token)):
+        return "[REDACTED]"
+    return value
 
 
 def _non_finite(value: str) -> object:
@@ -1148,10 +1174,10 @@ def _validate_path(
         segment in _ADMIN_SEGMENTS for segment in decoded_segments
     ):
         # The message stays stable and flag-free: `api-get` has no --allow-admin,
-        # so suggesting it there would be wrong. The registry refuses an admin
-        # operation first and names the flag in its own message.
+        # so suggesting it there would be wrong. The registry uses the same
+        # refusal for a registered admin operation whose path has no such segment.
         raise AtlaWireError(
-            "Administrative REST paths are not supported.",
+            ADMIN_REFUSED_MESSAGE,
             category="validation",
             product=_supported_product(product),
         )

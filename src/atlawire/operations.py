@@ -53,6 +53,7 @@ from atlawire.http import (
     get_json_object_allow_no_content,
     normalize_base_url,
 )
+from atlawire.sdk import ADMIN_REFUSED_MESSAGE
 from atlawire.sdk import download_to_file as sdk_download_to_file
 from atlawire.sdk import request_json_with_status as sdk_request_json_with_status
 
@@ -2185,17 +2186,34 @@ def require_declared_route(
     not by value, so a real key satisfies a documented placeholder. The transport
     runs its own path check first, so an admin path still answers with the refusal
     a caller already knows (`api-get` has no `--allow-admin` flag, and a registry
-    hint would be a dead end there).
+    hint would be a dead end there). A matched operation whose scope is ``admin``
+    is refused unless ``allow_admin`` is true, exactly like an administrative
+    path segment; ``read`` keeps its own flagged message.
     """
     from atlawire.sdk import _validate_path  # local: avoids a circular import
 
     _validate_path(path, product=product, allow_admin=allow_admin)
     wanted_method = method.upper()
+    matched_admin = False
+    matched_read = False
     for operation in _OPERATIONS.values():
         if operation.product != product or operation.method != wanted_method:
             continue
-        if _matches_declared(operation.path, path):
-            return
+        if not _matches_declared(operation.path, path):
+            continue
+        if operation.scope == "admin":
+            matched_admin = True
+        else:
+            matched_read = True
+    if matched_admin and not allow_admin:
+        raise AtlaWireError(
+            ADMIN_REFUSED_MESSAGE,
+            product=product,
+            category="validation",
+            method=wanted_method,
+        )
+    if matched_read or matched_admin:
+        return
     raise AtlaWireError(
         _UNDECLARED_ROUTE,
         product=product,
