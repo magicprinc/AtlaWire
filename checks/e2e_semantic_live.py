@@ -157,6 +157,38 @@ def _records(value: object, label: str) -> list[dict[str, object]]:
     return rows
 
 
+def _envelope_rows(value: object, label: str) -> list[dict[str, object]] | None:
+    """Return the rows of a ``{rows, truncated, total}`` envelope, or ``None``.
+
+    ``None`` means the value was not an envelope at all, so the caller can
+    apply its command's own shape rule; a malformed envelope is an error.
+    """
+    if not isinstance(value, dict):
+        return None
+    rows = value.get("rows")
+    if (
+        not isinstance(rows, list)
+        or not isinstance(value.get("truncated"), bool)
+        or "total" not in value
+    ):
+        raise CheckError(f"{label}: ожидался конверт {{rows, truncated, total}}")
+    return _records(rows, label)
+
+
+def _jql_rows(value: object, label: str = "jql") -> list[dict[str, object]]:
+    """Parse ``jql --json``, which always prints the envelope."""
+    rows = _envelope_rows(value, label)
+    if rows is None:
+        raise CheckError(f"{label}: ожидался конверт {{rows, truncated, total}}")
+    return rows
+
+
+def _cql_rows(value: object, label: str = "cql") -> list[dict[str, object]]:
+    """Parse ``cql --json``: an array when complete, an envelope when capped."""
+    rows = _envelope_rows(value, label)
+    return _records(value, label) if rows is None else rows
+
+
 def _texts(value: object, label: str) -> list[str]:
     """Require a JSON array of strings."""
     if not isinstance(value, list) or not all(isinstance(item, str) for item in value):
@@ -264,18 +296,16 @@ def _parse_row_date(value: object) -> datetime | None:
 
 def check_assignee(cli: Cli, fixtures: Fixtures) -> Outcome:
     """JQL ``assignee = "..."`` must return only that assignee's issues."""
-    rows = _records(
-        cli.value("jql", JQL_ASSIGNEE, "--limit", str(JQL_LIMIT), "--json"),
-        "jql",
+    rows = _jql_rows(
+        cli.value("jql", JQL_ASSIGNEE, "--limit", str(JQL_LIMIT), "--json")
     )
     if not rows:
         expected = (
             f"непустая выборка assignee = {ASSIGNEE} либо контрольный запрос "
             f"{JQL_ANY_RECENT!r} тоже пуст — данных нет"
         )
-        wide = _records(
-            cli.value("jql", JQL_ANY_RECENT, "--limit", str(JQL_LIMIT), "--json"),
-            "jql",
+        wide = _jql_rows(
+            cli.value("jql", JQL_ANY_RECENT, "--limit", str(JQL_LIMIT), "--json")
         )
         if not wide:
             return Outcome(
@@ -353,7 +383,7 @@ def check_unknown_assignee(cli: Cli, fixtures: Fixtures) -> Outcome:
     if observation.code != 0:
         fact = f"CLI отклонил запрос ({_exit_fact(observation)}); строк нет"
         return Outcome(Result("jql несуществующий assignee", expected, fact, "MATCH"))
-    rows = _records(cli.value("jql", JQL_UNKNOWN, "--limit", "1", "--json"), "jql")
+    rows = _jql_rows(cli.value("jql", JQL_UNKNOWN, "--limit", "1", "--json"))
     if not rows:
         return Outcome(
             Result("jql несуществующий assignee", expected, "0 строк", "MATCH")
@@ -413,15 +443,11 @@ def check_issue(cli: Cli, fixtures: Fixtures) -> Outcome:
 def check_status_filter(cli: Cli, fixtures: Fixtures) -> Outcome:
     """A JQL status clause must be reflected in every returned row."""
     del fixtures
-    rows = _records(
-        cli.value("jql", JQL_STATUS, "--limit", str(JQL_LIMIT), "--json"),
-        "jql",
-    )
+    rows = _jql_rows(cli.value("jql", JQL_STATUS, "--limit", str(JQL_LIMIT), "--json"))
     expected = f"все строки status = {STATUS_FILTER}"
     if not rows:
-        wide = _records(
-            cli.value("jql", JQL_ASSIGNEE, "--limit", str(JQL_LIMIT), "--json"),
-            "jql",
+        wide = _jql_rows(
+            cli.value("jql", JQL_ASSIGNEE, "--limit", str(JQL_LIMIT), "--json")
         )
         if not wide:
             return Outcome(
@@ -487,9 +513,7 @@ def check_updated_window(cli: Cli, fixtures: Fixtures) -> Outcome:
     """``updated >= -1d`` rows must all be younger than one day."""
     del fixtures
     moment = datetime.now(UTC)
-    day = _records(
-        cli.value("jql", JQL_DAY, "--limit", str(JQL_LIMIT), "--json"), "jql"
-    )
+    day = _jql_rows(cli.value("jql", JQL_DAY, "--limit", str(JQL_LIMIT), "--json"))
     if day:
         stale = [
             _text(row.get("key"))
@@ -511,9 +535,7 @@ def check_updated_window(cli: Cli, fixtures: Fixtures) -> Outcome:
                 ),
             )
         return Outcome(Result("jql updated >= -1d", expected, fact, verdict), findings)
-    week = _records(
-        cli.value("jql", JQL_WEEK, "--limit", str(JQL_LIMIT), "--json"), "jql"
-    )
+    week = _jql_rows(cli.value("jql", JQL_WEEK, "--limit", str(JQL_LIMIT), "--json"))
     stale_week = [
         _text(row.get("key"))
         for row in week
@@ -539,14 +561,11 @@ def check_updated_window(cli: Cli, fixtures: Fixtures) -> Outcome:
 
 def check_cql_space(cli: Cli, fixtures: Fixtures) -> Outcome:
     """``space = "ARCH"`` rows must belong to ARCH, by row and by page."""
-    rows = _records(
-        cli.value("cql", CQL_SPACE, "--limit", str(CQL_LIMIT), "--json"), "cql"
-    )
+    rows = _cql_rows(cli.value("cql", CQL_SPACE, "--limit", str(CQL_LIMIT), "--json"))
     if not rows:
         expected = "непустая выборка страниц ARCH либо подтверждённое отсутствие данных"
-        wide = _records(
-            cli.value("cql", CQL_ANY_PAGE, "--limit", str(CQL_LIMIT), "--json"),
-            "cql",
+        wide = _cql_rows(
+            cli.value("cql", CQL_ANY_PAGE, "--limit", str(CQL_LIMIT), "--json")
         )
         if not wide:
             return Outcome(
@@ -631,11 +650,10 @@ def _children_absence(cli: Cli, fixtures: Fixtures) -> Outcome:
         )
     with_children: list[str] = []
     for page_id in fixtures.cql_pages:
-        rows = _records(
+        rows = _cql_rows(
             cli.value(
                 "cql", CQL_CHILD.format(page_id=page_id), "--limit", "5", "--json"
-            ),
-            "cql",
+            )
         )
         if rows:
             with_children.append(page_id)

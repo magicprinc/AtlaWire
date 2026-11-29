@@ -30,12 +30,16 @@ def _load(name: str, path: Path):
     spec = importlib.util.spec_from_file_location(name, path)
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
+    # A dataclass resolves its own module while the class body executes, so the
+    # module must already be registered before exec_module runs.
+    sys.modules[name] = module
     spec.loader.exec_module(module)
     return module
 
 
 _LIVE = _load("live_read_only_checks", _ROOT / "checks" / "live_read_only.py")
 _PARITY = _load("bbk_live_parity_checks", _ROOT / "checks" / "test_bbk_live_parity.py")
+_SEMANTIC = _load("semantic_live_checks", _ROOT / "checks" / "e2e_semantic_live.py")
 
 JQL_ARRAY = [{"key": "DEMO-1"}, {"key": "DEMO-2"}]
 JQL_ENVELOPE = {"rows": JQL_ARRAY, "truncated": False, "total": 2}
@@ -127,6 +131,24 @@ def test_parity_rejects_a_capped_cql_object_without_next() -> None:
     with pytest.raises(_PARITY.ParityError) as raised:
         _PARITY.check_cql_parity(_raw(CQL_ROWS[:1]), _raw(without_next), "123")
     assert raised.value.category == "invalid_output"
+
+
+def test_semantic_runner_reads_the_jql_envelope() -> None:
+    """The semantic runner's jql checks used an array-only parser."""
+    assert [row["key"] for row in _SEMANTIC._jql_rows(JQL_ENVELOPE)] == [
+        "DEMO-1",
+        "DEMO-2",
+    ]
+    with pytest.raises(_SEMANTIC.CheckError):
+        _SEMANTIC._jql_rows(JQL_ARRAY)
+    with pytest.raises(_SEMANTIC.CheckError):
+        _SEMANTIC._jql_rows({"rows": [], "truncated": False})
+
+
+def test_semantic_runner_reads_both_cql_shapes() -> None:
+    """A complete CQL search is an array; a capped one is the envelope."""
+    assert _SEMANTIC._cql_rows(CQL_ROWS) == CQL_ROWS
+    assert _SEMANTIC._cql_rows(CQL_ENVELOPE) == CQL_ROWS[:1]
 
 
 GREP_HEADER = b"# 1 hit(s), engine=archive, scanned=1, partial=False"
