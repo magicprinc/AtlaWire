@@ -9,7 +9,11 @@ against the CLI and not only against a hand-built approximation.
 """
 
 import importlib.util
+import io
 import json
+import os
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -175,3 +179,121 @@ def test_cli_loopback_output_is_accepted_by_the_live_parsers(server) -> None:
     assert comments.exit_code == 0, comments.stderr
     assert json.loads(comments.stdout)["truncated"] is True
     _LIVE._validate("comments", comments.stdout.encode(), ("9001",))
+
+
+_SAVED_SECRET = "synthetic-saved-profile-value"
+_SAVED_URL = "https://jira.invalid"
+_SAVED_FIXTURES = {
+    "ATLAWIRE_LIVE_JIRA_JQL": "project = DEMO",
+    "ATLAWIRE_LIVE_JIRA_ISSUE": "DEMO-2",
+    "ATLAWIRE_LIVE_JIRA_COMMENT_ID": "9001",
+    "ATLAWIRE_LIVE_CONFLUENCE_PAGE_ID": "123",
+    "ATLAWIRE_LIVE_CONFLUENCE_CQL": "space = DEMO",
+    "ATLAWIRE_LIVE_BITBUCKET_REPO": "DEMO/repo",
+    "ATLAWIRE_LIVE_BITBUCKET_SEARCH_QUERY": "needle",
+    "ATLAWIRE_LIVE_BITBUCKET_SEARCH_PATH": "src/Main.java",
+    "ATLAWIRE_LIVE_BITBUCKET_PR_ID": "7",
+    "ATLAWIRE_LIVE_BITBUCKET_PR_PATH": "src/Main.java",
+    "ATLAWIRE_LIVE_BITBUCKET_FILE_PATH": "src/Main.java",
+    "ATLAWIRE_LIVE_BITBUCKET_FILE_REF": "a" * 40,
+    "ATLAWIRE_LIVE_BITBUCKET_FILE_SHA256": "b" * 64,
+}
+_ENV_PAIRS = {
+    "ATLAWIRE_JIRA_URL": "https://jira.example.test",
+    "ATLAWIRE_JIRA_TOKEN": TOKEN,
+    "ATLAWIRE_CONFLUENCE_URL": "https://confluence.example.test",
+    "ATLAWIRE_CONFLUENCE_TOKEN": TOKEN,
+    "ATLAWIRE_BITBUCKET_URL": "https://bitbucket.example.test",
+    "ATLAWIRE_BITBUCKET_TOKEN": TOKEN,
+}
+
+
+def test_saved_mode_plans_the_nine_reads_without_forwarding_credentials() -> None:
+    out, err = io.StringIO(), io.StringIO()
+    override = os.path.join("relative", "credentials.json")
+    environment = {
+        **_SAVED_FIXTURES,
+        "SystemRoot": r"C:\Windows",
+        "BBK_CREDENTIALS": override,
+        "ATLAWIRE_JIRA_URL": _SAVED_URL,
+        "ATLAWIRE_JIRA_TOKEN": _SAVED_SECRET,
+    }
+
+    def fail_first(argv, **options):
+        assert argv[:5] == [sys.executable, "-P", "-B", "-m", "atlawire"]
+        assert argv[5:] == ["jql", "project = DEMO", "--json", "--limit", "10"]
+        assert options["env"] == {
+            "SystemRoot": r"C:\Windows",
+            "BBK_CREDENTIALS": os.path.abspath(override),
+        }
+        return subprocess.CompletedProcess(argv, 1, b"", _SAVED_SECRET.encode())
+
+    code = _LIVE.main(
+        ["--live", "--saved"],
+        environ=environment,
+        runner=fail_first,
+        out=out,
+        err=err,
+    )
+    assert code == _LIVE.EXIT_FAIL
+    assert out.getvalue() == "jira.discovery: FAIL cli_failed\nlive-read-only: FAIL\n"
+    assert err.getvalue() == ""
+
+    config, problems = _LIVE._load_config(environment, saved=True)
+    assert config is not None and not problems
+    plan = _LIVE.build_plan(config, environment)
+    assert [args[0] for _, args, _, _, _ in plan] == [
+        "jql",
+        "issue",
+        "issue-comments",
+        "cql",
+        "page",
+        "search",
+        "pr",
+        "pr",
+        "file",
+    ]
+    for _, args, child, _, _ in plan:
+        assert "--token-from-env" not in args
+        assert child == {
+            "SystemRoot": r"C:\Windows",
+            "BBK_CREDENTIALS": os.path.abspath(override),
+        }
+
+
+def test_environment_mode_still_uses_the_pairs_and_the_token_flag() -> None:
+    environment = {**_SAVED_FIXTURES, **_ENV_PAIRS}
+    config, problems = _LIVE._load_config(environment)
+    assert config is not None and not problems
+    plan = _LIVE.build_plan(config, environment)
+    for _, args, child, _, _ in plan:
+        assert "--token-from-env" in args
+        assert "BBK_CREDENTIALS" not in child
+    assert plan[0][2]["ATLAWIRE_JIRA_URL"] == _ENV_PAIRS["ATLAWIRE_JIRA_URL"]
+    assert plan[0][2]["ATLAWIRE_JIRA_TOKEN"] == TOKEN
+
+
+@pytest.mark.parametrize(
+    ("argv", "drop"),
+    [
+        (["--saved"], None),
+        (["--live", "--saved", "--unknown"], None),
+        (["--live", "--saved"], "ATLAWIRE_LIVE_JIRA_JQL"),
+    ],
+)
+def test_saved_mode_refuses_before_any_launch(argv, drop) -> None:
+    environment = dict(_SAVED_FIXTURES)
+    if drop is not None:
+        del environment[drop]
+
+    def unexpected_launch(*args, **kwargs):
+        pytest.fail("Invalid live-check invocation launched a subprocess")
+
+    code = _LIVE.main(
+        argv,
+        environ=environment,
+        runner=unexpected_launch,
+        out=io.StringIO(),
+        err=io.StringIO(),
+    )
+    assert code == _LIVE.EXIT_USAGE

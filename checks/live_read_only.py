@@ -1,7 +1,9 @@
 """Explicitly invoked read-only live checks for AtlaWire.
 
-Outside ``tests``; contacts a product only with ``--live`` plus complete settings.
-Captured output is never printed; failures name one fixed check and category.
+Outside ``tests``; contacts a product only with ``--live`` plus complete settings,
+taken either from environment pairs or, with ``--saved``, from the saved BBK
+profile. Captured output is never printed; failures name one fixed check and
+category.
 """
 
 import hashlib
@@ -24,6 +26,7 @@ READ_COMMANDS = frozenset(
 _TIMEOUT_MIN, _TIMEOUT_MAX = 5, 300
 _LIMIT = 10
 _TOKEN_FLAG = "--token-from-env"
+_BBK_CREDENTIALS = "BBK_CREDENTIALS"
 _ISSUE_KEY = re.compile(r"[A-Z][A-Z0-9_]*-[0-9]+")
 _POSITIVE_ID = re.compile(r"[1-9][0-9]{0,18}")
 _PAGE_ID = re.compile(r"[1-9][0-9]{0,19}")
@@ -62,13 +65,16 @@ _ALLOWED_ENV = frozenset(
 )
 
 _HELP = """\
-Usage: python -B checks/live_read_only.py --live [--timeout SECONDS]
+Usage: python -B checks/live_read_only.py --live [--saved] [--timeout SECONDS]
 
-Nine fixed read-only checks; --live and complete settings are required. Captured
-output is never printed; failures name a fixed check and category. SECONDS is
-5-300 (default 30). File refs are full 40-hex commits. Bound: nine subprocesses,
-at most 27 HTTP requests, one timeout each. Missing settings are listed by name;
-see docs/AGENT-QUICKSTART.md for names and fixtures.
+Nine fixed read-only checks; --live and complete settings are required. --saved
+takes no product pair from the environment: each child resolves the saved BBK
+profile itself and receives only ordinary OS settings plus BBK_CREDENTIALS.
+Without --saved the three URL/TOKEN pairs are required. Captured output is never
+printed; failures name a fixed check and category. SECONDS is 5-300 (default 30).
+File refs are full 40-hex commits. Bound: nine subprocesses, at most 27 HTTP
+requests, one timeout each. Missing settings are listed by name; see
+docs/AGENT-QUICKSTART.md for names and fixtures.
 """
 
 
@@ -81,7 +87,7 @@ class LiveCheckError(Exception):
 
 
 type Product = tuple[str, str]
-type Config = tuple[Product, Product, Product, Mapping[str, str]]
+type Config = tuple[tuple[Product, Product, Product] | None, Mapping[str, str]]
 type Check = tuple[str, tuple[str, ...], Mapping[str, str], str, tuple[str, ...]]
 Runner = Callable[..., subprocess.CompletedProcess[bytes]]
 
@@ -198,25 +204,28 @@ def _fixtures(
 
 
 def _load_config(
-    environ: Mapping[str, str],
+    environ: Mapping[str, str], *, saved: bool = False
 ) -> tuple[Config | None, tuple[tuple[str, str], ...]]:
     problems: list[tuple[str, str]] = []
     products: list[Product] = []
-    for prefix in (_JIRA, _CONFLUENCE, _BITBUCKET):
-        pair: list[str] = []
-        for suffix, valid in (("URL", _valid_url), ("TOKEN", _valid_token)):
-            name = f"{prefix}_{suffix}"
-            value = environ.get(name, "")
-            if not value:
-                problems.append(("missing", name))
-            elif not valid(value):
-                problems.append(("invalid", name))
-            pair.append(value)
-        products.append((pair[0], pair[1]))
+    if not saved:
+        for prefix in (_JIRA, _CONFLUENCE, _BITBUCKET):
+            pair: list[str] = []
+            for suffix, valid in (("URL", _valid_url), ("TOKEN", _valid_token)):
+                name = f"{prefix}_{suffix}"
+                value = environ.get(name, "")
+                if not value:
+                    problems.append(("missing", name))
+                elif not valid(value):
+                    problems.append(("invalid", name))
+                pair.append(value)
+            products.append((pair[0], pair[1]))
     fixtures = _fixtures(environ, problems)
     if problems:
         return None, tuple(problems)
-    return (products[0], products[1], products[2], fixtures), ()
+    if saved:
+        return (None, fixtures), ()
+    return ((products[0], products[1], products[2]), fixtures), ()
 
 
 def _env(
@@ -231,18 +240,47 @@ def _env(
     return environment
 
 
+def _saved_env(base: Mapping[str, str]) -> Mapping[str, str]:
+    """Whitelist ordinary OS keys plus an absolute ``BBK_CREDENTIALS`` override.
+
+    The CLI resolves each product's pair from the saved profile, so no URL or
+    token is forwarded. Making the override absolute here keeps it stable when a
+    child changes directory; the file itself is only read by the child.
+    """
+    environment = {
+        name: value for name, value in base.items() if name.lower() in _ALLOWED_ENV
+    }
+    override = next(
+        (
+            value
+            for name, value in base.items()
+            if name.lower() == _BBK_CREDENTIALS.lower()
+        ),
+        "",
+    )
+    if override:
+        environment[_BBK_CREDENTIALS] = os.path.abspath(override)
+    return environment
+
+
 def build_plan(c: Config, base: Mapping[str, str]) -> tuple[Check, ...]:
-    j, co, b, f = c
-    je = _env(_JIRA, j, base)
-    ce = _env(_CONFLUENCE, co, base)
-    be = _env(_BITBUCKET, b, base)
+    pairs, f = c
+    if pairs is None:
+        je = ce = be = _saved_env(base)
+        auth: tuple[str, ...] = ()
+    else:
+        j, co, b = pairs
+        je = _env(_JIRA, j, base)
+        ce = _env(_CONFLUENCE, co, base)
+        be = _env(_BITBUCKET, b, base)
+        auth = (_TOKEN_FLAG,)
     i, pg, r = f["jira_issue"], f["confluence_page_id"], f["bitbucket_repo"]
-    pr, T = f["bitbucket_pr_id"], _TOKEN_FLAG
+    pr = f["bitbucket_pr_id"]
     cid, marker = f["jira_comment_id"], f["confluence_marker"]
     spath, ppath = f["bitbucket_search_path"], f["bitbucket_pr_path"]
     sha = f["bitbucket_file_sha256"]
-    jql = ("jql", f["jira_jql"], "--json", "--limit", "10", T)
-    cql = ("cql", f["confluence_cql"], "--json", "--limit", "10", T)
+    jql = ("jql", f["jira_jql"], "--json", "--limit", "10", *auth)
+    cql = ("cql", f["confluence_cql"], "--json", "--limit", "10", *auth)
     search = (
         "search",
         f["bitbucket_search_query"],
@@ -251,7 +289,7 @@ def build_plan(c: Config, base: Mapping[str, str]) -> tuple[Check, ...]:
         "--limit",
         "10",
         "--json",
-        T,
+        *auth,
     )
     file_args = (
         "file",
@@ -259,25 +297,25 @@ def build_plan(c: Config, base: Mapping[str, str]) -> tuple[Check, ...]:
         f["bitbucket_file_path"],
         "--at",
         f["bitbucket_file_ref"],
-        T,
+        *auth,
     )
     return (
         ("jira.discovery", jql, je, "keys", (i,)),
-        ("jira.issue", ("issue", i, T), je, "issue", (i,)),
+        ("jira.issue", ("issue", i, *auth), je, "issue", (i,)),
         (
             "jira.comments",
-            ("issue-comments", i, "--max-pages", "1", T),
+            ("issue-comments", i, "--max-pages", "1", *auth),
             je,
             "comments",
             (cid,),
         ),
         ("confluence.search_page", cql, ce, "cql", (pg,)),
-        ("confluence.page", ("page", pg, T), ce, "page", (pg, marker)),
+        ("confluence.page", ("page", pg, *auth), ce, "page", (pg, marker)),
         ("bitbucket.indexed_search", search, be, "search", (r, spath)),
-        ("bitbucket.pull_request", ("pr", r, pr, "show", T), be, "pr", (pr,)),
+        ("bitbucket.pull_request", ("pr", r, pr, "show", *auth), be, "pr", (pr,)),
         (
             "bitbucket.pull_request_files",
-            ("pr", r, pr, "files", "--json", T),
+            ("pr", r, pr, "files", "--json", *auth),
             be,
             "files",
             (ppath,),
@@ -517,8 +555,8 @@ def _run_plan(
     return EXIT_OK
 
 
-def _parse(argv: Sequence[str]) -> tuple[bool, int, bool] | None:
-    live, timeout, help_seen, seen, index = False, 30, False, False, 0
+def _parse(argv: Sequence[str]) -> tuple[bool, bool, int, bool] | None:
+    live, saved, timeout, help_seen, seen, index = False, False, 30, False, False, 0
     while index < len(argv):
         token = argv[index]
         if token in {"--help", "-h"}:
@@ -527,6 +565,10 @@ def _parse(argv: Sequence[str]) -> tuple[bool, int, bool] | None:
             if live:
                 return None
             live, index = True, index + 1
+        elif token == "--saved":
+            if saved:
+                return None
+            saved, index = True, index + 1
         elif token == "--timeout" or token.startswith("--timeout="):
             if seen:
                 return None
@@ -546,7 +588,7 @@ def _parse(argv: Sequence[str]) -> tuple[bool, int, bool] | None:
             index += 2 if token == "--timeout" else 1
         else:
             return None
-    return live, timeout, help_seen
+    return live, saved, timeout, help_seen
 
 
 def main(
@@ -567,14 +609,14 @@ def main(
     if parsed is None:
         print("live-read-only: invalid arguments; use --help", file=stderr)
         return EXIT_USAGE
-    live, timeout, help_seen = parsed
+    live, saved, timeout, help_seen = parsed
     if help_seen:
         print(_HELP, file=stdout)
         return EXIT_OK
     if not live:
         print("live-read-only: opt-in required; pass --live", file=stderr)
         return EXIT_USAGE
-    config, problems = _load_config(base)
+    config, problems = _load_config(base, saved=saved)
     if problems:
         for kind, name in problems:
             print(f"{kind}: {name}", file=stderr)
