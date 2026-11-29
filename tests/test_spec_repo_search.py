@@ -9,7 +9,7 @@ from urllib.parse import urlsplit
 
 import pytest
 
-from atlawire import repo_search
+from atlawire import repo_scan, repo_search
 from atlawire.http import AtlaWireError
 from atlawire.repo_search import search_repositories
 
@@ -690,6 +690,35 @@ def test_enumeration_time_is_inside_the_budget(server, monkeypatch):
             timeout_s=1.0,
             allow_http_loopback=True,
         )
+    assert state.calls == []
+
+
+def test_repository_enumeration_requests_no_page_after_expiry(server, monkeypatch):
+    """Project/repository listing stops between pages when the budget is gone."""
+    state, base = server
+    now = [0.0]
+    pages: list[int] = []
+
+    def projects(*args, before_page=None, **kwargs):
+        for page in range(2):
+            before_page()
+            pages.append(page)
+            now[0] = 5.0
+        return [{"key": "PRJ"}]
+
+    monkeypatch.setattr(repo_scan, "list_projects", projects)
+    monkeypatch.setattr(repo_search, "_monotonic", lambda: now[0])
+
+    with pytest.raises(AtlaWireError, match="enumeration"):
+        search_repositories(
+            base,
+            "needle",
+            token=TOKEN,
+            engine="bytes",
+            timeout_s=1.0,
+            allow_http_loopback=True,
+        )
+    assert pages == [0]
     assert state.calls == []
 
 

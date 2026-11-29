@@ -411,13 +411,26 @@ def _bytes_search(
     # The budget covers repository enumeration as well: time spent listing has
     # already been spent by the caller waiting for this call.
     deadline = _monotonic() + timeout_s
-    targets, reason = _repository_targets(
-        base,
-        token=token,
-        max_pages=max_pages,
-        allow_http_loopback=allow_http_loopback,
-        project=project,
-    )
+
+    def check_budget() -> None:
+        if _remaining(deadline) is None:
+            raise _SearchBudgetExceeded
+
+    try:
+        targets, reason = _repository_targets(
+            base,
+            token=token,
+            max_pages=max_pages,
+            allow_http_loopback=allow_http_loopback,
+            project=project,
+            before_page=check_budget,
+        )
+    except _SearchBudgetExceeded:
+        raise AtlaWireError(
+            "The repository search budget was exhausted during repository "
+            "enumeration before any match; increase timeout_s or narrow the "
+            "scope."
+        ) from None
     selected = [
         target
         for target in targets

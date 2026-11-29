@@ -28,6 +28,7 @@ no rows.
 
 import re
 from collections import deque
+from collections.abc import Callable
 from concurrent.futures import (
     FIRST_COMPLETED,
     CancelledError,
@@ -257,12 +258,15 @@ def _repository_targets(
     max_pages: int,
     allow_http_loopback: bool,
     project: str | None,
+    before_page: Callable[[], None] | None = None,
 ) -> tuple[list[tuple[str, str]], str | None]:
     """Read every target repository before any file walk.
 
     A provided project is read directly through the repository adapter; the
     visible-project list is not requested, so unrelated projects cannot be
     enumerated. Without a scope every visible project is read in server order.
+    ``before_page`` reaches both pagers so a caller's deadline stops the next
+    page instead of granting it a fresh budget.
 
     A page-budget failure from the shared readers is returned as the second
     item and stops enumeration at the last completed listing, so already
@@ -275,6 +279,7 @@ def _repository_targets(
                 project,
                 token=token,
                 max_pages=max_pages,
+                before_page=before_page,
                 allow_http_loopback=allow_http_loopback,
             )
         except AtlaWireError as exc:
@@ -288,6 +293,7 @@ def _repository_targets(
             base_url,
             token=token,
             max_pages=max_pages,
+            before_page=before_page,
             allow_http_loopback=allow_http_loopback,
         )
     except AtlaWireError as exc:
@@ -302,6 +308,7 @@ def _repository_targets(
                 key,
                 token=token,
                 max_pages=max_pages,
+                before_page=before_page,
                 allow_http_loopback=allow_http_loopback,
             )
         except AtlaWireError as exc:

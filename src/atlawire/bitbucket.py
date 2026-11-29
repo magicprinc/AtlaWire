@@ -329,12 +329,14 @@ def list_projects(
     token: str,
     limit: int | None = None,
     max_pages: int = 100,
+    before_page: Callable[[], None] | None = None,
     allow_http_loopback: bool = False,
 ) -> list[Project]:
     """List visible projects in server order or raise without a partial list.
 
     ``limit`` caps returned rows and stops the page walk once it is reached;
-    ``None`` keeps the full walk.
+    ``None`` keeps the full walk. ``before_page`` runs before every page request
+    and propagates its exception, so a caller can stop a long walk.
     """
     base = normalize_base_url(base_url, allow_http_loopback=allow_http_loopback)
     if (
@@ -346,7 +348,14 @@ def list_projects(
     _check_row_limit(limit)
     url = f"{base}/rest/api/1.0/projects"
     with bearer_session(token, product="bitbucket") as session:
-        return _read_pages(session, url, max_pages, project=_project, limit=limit)
+        return _read_pages(
+            session,
+            url,
+            max_pages,
+            project=_project,
+            limit=limit,
+            before_page=before_page,
+        )
 
 
 def list_repositories(
@@ -356,12 +365,14 @@ def list_repositories(
     token: str,
     limit: int | None = None,
     max_pages: int = 100,
+    before_page: Callable[[], None] | None = None,
     allow_http_loopback: bool = False,
 ) -> list[Repository]:
     """List repositories in server order or raise without returning a partial list.
 
     ``limit`` caps returned rows and stops the page walk once it is reached;
-    ``None`` keeps the full walk.
+    ``None`` keeps the full walk. ``before_page`` behaves as in
+    [list_projects][atlawire.bitbucket.list_projects].
     """
     base = normalize_base_url(base_url, allow_http_loopback=allow_http_loopback)
     if not _PROJECT_KEY.fullmatch(project):
@@ -370,7 +381,14 @@ def list_repositories(
     _check_row_limit(limit)
     url = f"{base}/rest/api/1.0/projects/{project}/repos"
     with bearer_session(token, product="bitbucket") as session:
-        return _read_pages(session, url, max_pages, project=_repository, limit=limit)
+        return _read_pages(
+            session,
+            url,
+            max_pages,
+            project=_repository,
+            limit=limit,
+            before_page=before_page,
+        )
 
 
 def list_all_repositories(
