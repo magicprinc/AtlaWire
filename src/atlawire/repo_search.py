@@ -160,8 +160,11 @@ def search_repositories(
 
     ``query`` is an exact plugin term for ``engine="index"`` and a Python
     regular expression for ``engine="bytes"``. ``engine="auto"`` picks
-    ``index`` only when the query has no regex metacharacters and no
-    ``repo_glob``/``path_glob`` is given; otherwise it uses ``bytes``.
+    ``index`` only when the query has no regex metacharacters, no
+    ``repo_glob``/``path_glob`` is given and the search is case-insensitive;
+    otherwise it uses ``bytes``. The index engine cannot apply a path filter or
+    prove a case-sensitive answer, so an explicit ``engine="index"`` request
+    carrying either is refused instead of silently ignoring it.
 
     ``project`` scopes enumeration to one project key. ``repo_glob`` filters
     ``PROJECT/slug`` names with a case-sensitive glob. ``path_glob`` filters
@@ -525,10 +528,14 @@ class _RepoOutcome(NamedTuple):
 
 def _run_targets(
     targets: Sequence[tuple[str, str]],
-    run: Callable[[tuple[str, str]], _RepoOutcome],
+    run: Callable[[tuple[str, str]], _RepoOutcome | None],
     workers: int,
-) -> list[_RepoOutcome]:
-    """Run each repository once; merge in input order for determinism."""
+) -> list[_RepoOutcome | None]:
+    """Run each repository once; merge in input order for determinism.
+
+    ``None`` means the budget had already expired, so that repository was never
+    started and contributes no scanned-file or request evidence.
+    """
     if workers == 1 or len(targets) <= 1:
         return [run(target) for target in targets]
     with ThreadPoolExecutor(max_workers=min(workers, len(targets))) as pool:
