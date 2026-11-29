@@ -2267,37 +2267,42 @@ def require_declared_route(
 
     This is the one gate behind both generic entry points, so neither can reach a
     route the read-only audit never examined. Parameters are compared by position,
-    not by value, so a real key satisfies a documented placeholder. The transport
-    runs its own path check first, so an admin path still answers with the refusal
-    a caller already knows (`api-get` has no `--allow-admin` flag, and a registry
-    hint would be a dead end there). A matched operation whose scope is ``admin``
-    is refused unless ``allow_admin`` is true, exactly like an administrative
-    path segment; ``read`` keeps its own flagged message.
+    not by value, so a real key satisfies a documented placeholder. A matched
+    operation whose scope is ``admin`` is refused unless ``allow_admin`` is true;
+    ``read`` keeps its own flagged message. An unmatched path still runs the
+    transport's segment check first, so an administrative-looking path answers
+    with the refusal a caller already knows (`api-get` has no ``--allow-admin``
+    flag, and a registry hint would be a dead end there).
+
+    The registry decides first because a registered file route carries caller
+    text after its wildcard: `.../raw/config/settings/default.ini` is an ordinary
+    file whose name happens to contain an administrative word, and refusing it
+    would break the declared binary read.
     """
     from atlawire.sdk import _validate_path  # local: avoids a circular import
 
-    _validate_path(path, product=product, allow_admin=allow_admin)
     wanted_method = method.upper()
-    matched_admin = False
-    matched_read = False
-    for operation in _OPERATIONS.values():
-        if operation.product != product or operation.method != wanted_method:
-            continue
-        if not _matches_declared(operation.path, path):
-            continue
-        if operation.scope == "admin":
-            matched_admin = True
-        else:
-            matched_read = True
-    if matched_admin and not allow_admin:
-        raise AtlaWireError(
-            ADMIN_REFUSED_MESSAGE,
-            product=product,
-            category="validation",
-            method=wanted_method,
-        )
-    if matched_read or matched_admin:
+    matches = [
+        operation
+        for operation in _OPERATIONS.values()
+        if operation.product == product
+        and operation.method == wanted_method
+        and _matches_declared(operation.path, path)
+    ]
+    if matches:
+        # Keep the mechanical path checks (canonical prefix, encoded dot
+        # segments, unsafe characters) but skip the segment denylist, which the
+        # registry scope now covers more precisely.
+        _validate_path(path, product=product, allow_admin=True)
+        if any(operation.scope == "admin" for operation in matches) and not allow_admin:
+            raise AtlaWireError(
+                ADMIN_REFUSED_MESSAGE,
+                product=product,
+                category="validation",
+                method=wanted_method,
+            )
         return
+    _validate_path(path, product=product, allow_admin=allow_admin)
     raise AtlaWireError(
         _UNDECLARED_ROUTE,
         product=product,

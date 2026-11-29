@@ -363,6 +363,40 @@ def test_api_request_refuses_an_undeclared_body_before_the_request(server):
     assert httpd.bodies == []
 
 
+def test_a_registered_file_named_like_an_admin_route_still_reads(server, tmp_path):
+    """The wildcard tail is caller data; only the registry scope decides."""
+    httpd, base = server
+    destination = tmp_path / "default.ini"
+
+    receipt = sdk.download_to_file(
+        "bitbucket",
+        base,
+        "/rest/api/1.0/projects/AB/repos/repo/raw/config/settings/default.ini",
+        token=TOKEN,
+        destination=destination,
+        allow_http_loopback=True,
+    )
+
+    assert receipt[1] == len(b'{"ok": true}')
+    assert httpd.calls == [
+        "/rest/api/1.0/projects/AB/repos/repo/raw/config/settings/default.ini"
+    ]
+
+    with pytest.raises(AtlaWireError) as refused:
+        require_declared_route("jira", "GET", "/rest/api/2/role", allow_admin=False)
+    assert refused.value.category == "validation"
+    assert "Administrative" in str(refused.value)
+
+
+def test_an_encoded_dot_segment_is_refused_even_with_a_declared_route():
+    """The registry match must not skip the mechanical path checks."""
+    with pytest.raises(AtlaWireError) as refused:
+        require_declared_route(
+            "jira", "GET", "/rest/api/2/issue/%2e%2e", allow_admin=False
+        )
+    assert "safe standard REST path" in str(refused.value)
+
+
 def test_a_literal_route_wins_over_a_parameterised_one():
     """`createmeta` is its own read, not an issue key that happens to match."""
     operation = select_declared_operation(
