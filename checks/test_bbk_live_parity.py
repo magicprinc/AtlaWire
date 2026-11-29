@@ -725,8 +725,46 @@ def _json(raw: bytes) -> object:
         raise ParityError("invalid_output") from None
 
 
-def _list_rows(raw: bytes, limit: int) -> list[dict[str, object]]:
+def _envelope_rows(value: dict[str, object], *, capped: bool) -> list[object]:
+    """Validate the rows/truncated/total envelope AtlaWire prints."""
+    rows = value.get("rows")
+    truncated = value.get("truncated")
+    total = value.get("total")
+    if (
+        not isinstance(rows, list)
+        or not isinstance(truncated, bool)
+        or (capped and not truncated)
+        or "total" not in value
+        or (
+            total is not None
+            and (isinstance(total, bool) or not isinstance(total, int) or total < 0)
+        )
+    ):
+        raise ParityError("invalid_output")
+    return rows
+
+
+def _list_rows(
+    raw: bytes, limit: int, *, envelope: str = "array"
+) -> list[dict[str, object]]:
+    """Parse a bare array or the command-specific AtlaWire envelope.
+
+    BBK's ``jql``/``cql``/``search`` still print bare arrays, so ``array`` is
+    the default. AtlaWire ``jql`` always prints the envelope (``required``);
+    AtlaWire ``cql`` prints it only when capped (``capped``), otherwise an
+    array.
+    """
+    if envelope not in {"array", "required", "capped"}:
+        raise ParityError("invalid_plan")
     value = _json(raw)
+    if envelope == "required":
+        if not isinstance(value, dict):
+            raise ParityError("invalid_output")
+        value = _envelope_rows(value, capped=False)
+    elif isinstance(value, dict):
+        if envelope != "capped":
+            raise ParityError("invalid_output")
+        value = _envelope_rows(value, capped=True)
     if not isinstance(value, list):
         raise ParityError("invalid_output")
     if len(value) > limit:
@@ -739,8 +777,10 @@ def _list_rows(raw: bytes, limit: int) -> list[dict[str, object]]:
     return rows
 
 
-def _rows(raw: bytes, limit: int) -> list[dict[str, object]]:
-    rows = _list_rows(raw, limit)
+def _rows(
+    raw: bytes, limit: int, *, envelope: str = "array"
+) -> list[dict[str, object]]:
+    rows = _list_rows(raw, limit, envelope=envelope)
     if not rows:
         raise ParityError("empty_result")
     return rows
@@ -760,9 +800,11 @@ def _positive_id_text(value: object) -> str:
     return text
 
 
-def _jql_keys(raw: bytes, limit: int = JQL_LIMIT) -> list[str]:
+def _jql_keys(
+    raw: bytes, limit: int = JQL_LIMIT, *, envelope: str = "array"
+) -> list[str]:
     keys: list[str] = []
-    for row in _rows(raw, limit):
+    for row in _rows(raw, limit, envelope=envelope):
         key = row.get("key")
         if not isinstance(key, str) or _ISSUE_KEY.fullmatch(key) is None:
             raise ParityError("invalid_output")
@@ -772,9 +814,11 @@ def _jql_keys(raw: bytes, limit: int = JQL_LIMIT) -> list[str]:
     return keys
 
 
-def _content_ids(raw: bytes, limit: int = CQL_LIMIT) -> list[str]:
+def _content_ids(
+    raw: bytes, limit: int = CQL_LIMIT, *, envelope: str = "array"
+) -> list[str]:
     identifiers: list[str] = []
-    for row in _rows(raw, limit):
+    for row in _rows(raw, limit, envelope=envelope):
         value = row.get("id")
         if isinstance(value, bool):
             raise ParityError("invalid_output")
@@ -956,7 +1000,7 @@ def check_jql_parity(
     """Compare ordered Jira issue keys and require the expected key."""
     _compare(
         list(_jql_keys(bbk_raw, limit)),
-        list(_jql_keys(atlawire_raw, limit)),
+        list(_jql_keys(atlawire_raw, limit, envelope="required")),
         expected_key,
     )
 
@@ -967,7 +1011,7 @@ def check_cql_parity(
     """Compare ordered Confluence content IDs and require the expected ID."""
     _compare(
         list(_content_ids(bbk_raw, limit)),
-        list(_content_ids(atlawire_raw, limit)),
+        list(_content_ids(atlawire_raw, limit, envelope="capped")),
         expected_id,
     )
 

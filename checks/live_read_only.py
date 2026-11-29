@@ -301,28 +301,68 @@ def _string(value: object, *, numbers: bool = False) -> str:
     return str(value)
 
 
-def _rows(raw: bytes, limit: int | None = None) -> list[dict[str, object]]:
+def _envelope_rows(value: dict[str, object], *, capped: bool) -> list[object]:
+    """Validate the rows/truncated/total envelope the CLI prints."""
+    rows = value.get("rows")
+    truncated = value.get("truncated")
+    total = value.get("total")
+    if (
+        not isinstance(rows, list)
+        or not isinstance(truncated, bool)
+        or (capped and not truncated)
+        or "total" not in value
+        or (
+            total is not None
+            and (isinstance(total, bool) or not isinstance(total, int) or total < 0)
+        )
+    ):
+        raise LiveCheckError("invalid_output")
+    return rows
+
+
+def _rows(
+    raw: bytes, limit: int | None = None, *, envelope: str = "array"
+) -> list[dict[str, object]]:
+    """Parse a bare array or an envelope according to the command's contract.
+
+    ``array`` is the only accepted shape for file lists and search rows;
+    ``required`` is the ``jql --json`` envelope; ``capped`` accepts either
+    shape but requires an envelope to report truncation, matching ``cql`` and
+    ``issue-comments``, which print the envelope only for a cut result.
+    """
+    if envelope not in {"array", "required", "capped"}:
+        raise LiveCheckError("invalid_plan")
     value = _json(raw)
-    if not isinstance(value, list) or not all(isinstance(row, dict) for row in value):
+    if isinstance(value, dict) and envelope != "array":
+        value = _envelope_rows(value, capped=envelope == "capped")
+    elif not isinstance(value, list) or envelope == "required":
         raise LiveCheckError("invalid_output")
-    if limit is not None and len(value) > limit:
+    rows: list[dict[str, object]] = []
+    for row in value:
+        if not isinstance(row, dict):
+            raise LiveCheckError("invalid_output")
+        rows.append(row)
+    if limit is not None and len(rows) > limit:
         raise LiveCheckError("invalid_output")
-    if not value:
+    if not rows:
         raise LiveCheckError("oracle_mismatch")
-    return value
+    return rows
 
 
 _LIST_KINDS = {
-    "keys": ("key", _LIMIT, False),
-    "cql": ("id", _LIMIT, True),
-    "files": ("path", None, False),
+    "keys": ("key", _LIMIT, False, "required"),
+    "cql": ("id", _LIMIT, True, "capped"),
+    "files": ("path", None, False, "array"),
 }
 
 
 def _validate(kind: str, raw: bytes, expected: tuple[str, ...]) -> None:
     if kind in _LIST_KINDS:
-        field, limit, numbers = _LIST_KINDS[kind]
-        values = [_string(row.get(field), numbers=numbers) for row in _rows(raw, limit)]
+        field, limit, numbers, envelope = _LIST_KINDS[kind]
+        values = [
+            _string(row.get(field), numbers=numbers)
+            for row in _rows(raw, limit, envelope=envelope)
+        ]
         if expected[0] not in values:
             raise LiveCheckError("oracle_mismatch")
     elif kind == "issue":
@@ -354,7 +394,7 @@ def _issue(raw: bytes, issue: str) -> None:
 
 def _comments(raw: bytes, comment_id: str) -> None:
     found = False
-    for row in _rows(raw):
+    for row in _rows(raw, envelope="capped"):
         identifier = _string(row.get("id"))
         body = row.get("body")
         if "body" not in row or (body is not None and not isinstance(body, str)):

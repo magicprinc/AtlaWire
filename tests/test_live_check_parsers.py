@@ -1,0 +1,177 @@
+"""Offline contracts for the JSON shapes consumed by the opt-in live checks.
+
+``jql --json`` always prints ``{"rows", "truncated", "total"}``; ``cql --json``
+prints a bare row array when complete and adds ``next`` to the envelope when
+capped; ``issue-comments`` prints a bare array unless a limit cuts the thread.
+BBK's one-shot commands still print bare arrays. These cases pin those shapes
+and include one real CliRunner/loopback run, so a parser change is checked
+against the CLI and not only against a hand-built approximation.
+"""
+
+import importlib.util
+import json
+from pathlib import Path
+
+import pytest
+from click.testing import CliRunner
+from test_spec_transport_safety import server as transport_server
+
+from atlawire.cli import cli
+
+server = transport_server
+_ROOT = Path(__file__).resolve().parents[1]
+
+
+def _load(name: str, path: Path):
+    spec = importlib.util.spec_from_file_location(name, path)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+_LIVE = _load("live_read_only_checks", _ROOT / "checks" / "live_read_only.py")
+_PARITY = _load("bbk_live_parity_checks", _ROOT / "checks" / "test_bbk_live_parity.py")
+
+JQL_ARRAY = [{"key": "DEMO-1"}, {"key": "DEMO-2"}]
+JQL_ENVELOPE = {"rows": JQL_ARRAY, "truncated": False, "total": 2}
+CQL_ROWS = [
+    {"id": "123", "space": "DEMO", "type": "page", "title": "One", "url": "u/123"},
+    {"id": "456", "space": "DEMO", "type": "page", "title": "Two", "url": "u/456"},
+]
+CQL_ENVELOPE = {
+    "rows": CQL_ROWS[:1],
+    "truncated": True,
+    "total": 5,
+    "next": "/rest/api/search?start=1",
+}
+COMMENTS = [
+    {"id": "9001", "author": "ada", "created": None, "updated": None, "body": "hi"}
+]
+COMMENTS_ENVELOPE = {"rows": COMMENTS, "truncated": True, "total": 60}
+
+
+def _raw(value: object) -> bytes:
+    return json.dumps(value).encode("utf-8")
+
+
+def test_live_checks_accept_the_cli_list_shapes() -> None:
+    """The three command families' real shapes reach their row validators."""
+    _LIVE._validate("keys", _raw(JQL_ENVELOPE), ("DEMO-2",))
+    _LIVE._validate("cql", _raw(CQL_ROWS), ("456",))
+    _LIVE._validate("cql", _raw(CQL_ENVELOPE), ("123",))
+    _LIVE._validate("comments", _raw(COMMENTS), ("9001",))
+    _LIVE._validate("comments", _raw(COMMENTS_ENVELOPE), ("9001",))
+
+
+def test_live_cql_envelope_is_only_for_a_capped_search() -> None:
+    """A complete CQL search is an array, so a false envelope is invalid."""
+    complete = {**CQL_ENVELOPE, "truncated": False}
+    with pytest.raises(_LIVE.LiveCheckError) as raised:
+        _LIVE._validate("cql", _raw(complete), ("123",))
+    assert raised.value.category == "invalid_output"
+
+
+def test_live_jql_array_without_metadata_is_invalid() -> None:
+    """``jql --json`` always carries the envelope, even when complete."""
+    with pytest.raises(_LIVE.LiveCheckError):
+        _LIVE._validate("keys", _raw(JQL_ARRAY), ("DEMO-1",))
+
+
+def test_parity_reads_bbk_arrays_and_the_atlawire_jql_envelope() -> None:
+    """BBK stays on a bare array while AtlaWire's jql envelope is accepted."""
+    _PARITY.check_jql_parity(_raw(JQL_ARRAY), _raw(JQL_ENVELOPE), "DEMO-2")
+
+
+def test_parity_accepts_complete_and_capped_atlawire_cql() -> None:
+    """CQL is an array when complete and an envelope when capped."""
+    _PARITY.check_cql_parity(_raw(CQL_ROWS), _raw(CQL_ROWS), "456")
+    _PARITY.check_cql_parity(_raw(CQL_ROWS[:1]), _raw(CQL_ENVELOPE), "123")
+
+
+def test_parity_does_not_accept_an_envelope_from_bbk() -> None:
+    """Both sides agree on IDs, but only AtlaWire emits the envelope."""
+    with pytest.raises(_PARITY.ParityError) as raised:
+        _PARITY.check_jql_parity(_raw(JQL_ENVELOPE), _raw(JQL_ENVELOPE), "DEMO-2")
+    assert raised.value.category == "invalid_output"
+
+
+def test_parity_rejects_a_complete_cql_object() -> None:
+    """A CQL object says capped; a complete object is a shape violation."""
+    complete = {**CQL_ENVELOPE, "truncated": False}
+    with pytest.raises(_PARITY.ParityError):
+        _PARITY.check_cql_parity(_raw(CQL_ROWS[:1]), _raw(complete), "123")
+
+
+TOKEN = "synthetic-live-parser-token"
+_ENVIRONMENT = {
+    "jira": ("ATLAWIRE_JIRA_URL", "ATLAWIRE_JIRA_TOKEN"),
+    "confluence": ("ATLAWIRE_CONFLUENCE_URL", "ATLAWIRE_CONFLUENCE_TOKEN"),
+}
+
+
+def _invoke(server, argv: tuple[str, ...], product: str, document: object):
+    state, base = server
+    state.body = _raw(document)
+    state.headers = {"Content-Type": "application/json"}
+    url_name, token_name = _ENVIRONMENT[product]
+    return CliRunner().invoke(
+        cli,
+        [*argv, "--base-url", base, "--token-from-env", "--allow-http-loopback"],
+        env={url_name: base, token_name: TOKEN},
+    )
+
+
+def test_cli_loopback_output_is_accepted_by_the_live_parsers(server) -> None:
+    """Real CLI stdout, not a copied document, satisfies both parsers."""
+    jql = _invoke(
+        server,
+        ("jql", "project = DEMO", "--json", "--limit", "10"),
+        "jira",
+        {
+            "startAt": 0,
+            "maxResults": 10,
+            "total": 2,
+            "issues": [
+                {"key": key, "fields": {"summary": key}} for key in ("DEMO-1", "DEMO-2")
+            ],
+        },
+    )
+    assert jql.exit_code == 0, jql.stderr
+    _LIVE._validate("keys", jql.stdout.encode(), ("DEMO-2",))
+    _PARITY.check_jql_parity(_raw(JQL_ARRAY), jql.stdout.encode(), "DEMO-2")
+
+    cql = _invoke(
+        server,
+        ("cql", "space = DEMO", "--json", "--limit", "2"),
+        "confluence",
+        {
+            "start": 0,
+            "limit": 2,
+            "size": 2,
+            "totalSize": 25,
+            "results": [
+                {"id": "123", "type": "page", "title": "One"},
+                {"id": "456", "type": "page", "title": "Two"},
+            ],
+        },
+    )
+    assert cql.exit_code == 0, cql.stderr
+    assert json.loads(cql.stdout)["truncated"] is True
+    _LIVE._validate("cql", cql.stdout.encode(), ("123",))
+    _PARITY.check_cql_parity(_raw(CQL_ROWS), cql.stdout.encode(), "123")
+
+    comments = _invoke(
+        server,
+        ("issue-comments", "DEMO-42", "--limit", "1"),
+        "jira",
+        {
+            "startAt": 0,
+            "maxResults": 1,
+            "total": 60,
+            "comments": [{"id": "9001", "body": "hi"}],
+        },
+    )
+    assert comments.exit_code == 0, comments.stderr
+    assert json.loads(comments.stdout)["truncated"] is True
+    _LIVE._validate("comments", comments.stdout.encode(), ("9001",))
