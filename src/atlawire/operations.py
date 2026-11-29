@@ -2204,6 +2204,13 @@ def select_declared_operation(
     request body: otherwise the caller cannot know which contract applies, and
     guessing would validate a body against the wrong operation.
     """
+    if not isinstance(path, str):
+        raise AtlaWireError(
+            "Expected a safe standard REST path.",
+            product=product,
+            category="validation",
+            method=method.upper(),
+        )
     matches = _declared_matches(product, method, path)
     if not matches:
         raise AtlaWireError(
@@ -2282,6 +2289,12 @@ def require_declared_route(
     from atlawire.sdk import _validate_path  # local: avoids a circular import
 
     wanted_method = method.upper()
+    # The mechanical checks run before matching, so a non-string or unsafe path
+    # reports its existing validation error instead of failing inside the
+    # matcher. The segment denylist is deferred: the registry scope is precise,
+    # and a registered file route can carry an administrative word in caller
+    # data.
+    _validate_path(path, product=product, allow_admin=allow_admin, admin_segments=False)
     matches = [
         operation
         for operation in _OPERATIONS.values()
@@ -2290,10 +2303,6 @@ def require_declared_route(
         and _matches_declared(operation.path, path)
     ]
     if matches:
-        # Keep the mechanical path checks (canonical prefix, encoded dot
-        # segments, unsafe characters) but skip the segment denylist, which the
-        # registry scope now covers more precisely.
-        _validate_path(path, product=product, allow_admin=True)
         if any(operation.scope == "admin" for operation in matches) and not allow_admin:
             raise AtlaWireError(
                 ADMIN_REFUSED_MESSAGE,
@@ -2302,6 +2311,8 @@ def require_declared_route(
                 method=wanted_method,
             )
         return
+    # An unmatched path keeps the familiar administrative refusal ahead of the
+    # undeclared-route error.
     _validate_path(path, product=product, allow_admin=allow_admin)
     raise AtlaWireError(
         _UNDECLARED_ROUTE,

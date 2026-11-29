@@ -388,6 +388,15 @@ def test_a_registered_file_named_like_an_admin_route_still_reads(server, tmp_pat
     assert "Administrative" in str(refused.value)
 
 
+@pytest.mark.parametrize("path", [None, 42, b"/rest/api/2/issue/DEMO-1", ""])
+def test_a_non_string_path_keeps_the_validation_error(path):
+    """Matching must not replace the existing validation error with AttributeError."""
+    with pytest.raises(AtlaWireError) as refused:
+        require_declared_route("jira", "GET", path, allow_admin=False)
+    assert refused.value.category == "validation"
+    assert "safe standard REST path" in str(refused.value)
+
+
 def test_an_encoded_dot_segment_is_refused_even_with_a_declared_route():
     """The registry match must not skip the mechanical path checks."""
     with pytest.raises(AtlaWireError) as refused:

@@ -1228,8 +1228,18 @@ def _validated_generic_body(
 
 
 def _validate_path(
-    path: str, *, product: str | None = None, allow_admin: bool = False
+    path: object,
+    *,
+    product: str | None = None,
+    allow_admin: bool = False,
+    admin_segments: bool = True,
 ) -> None:
+    """Refuse an unsafe standard REST path, and optionally an admin segment.
+
+    The registry gate runs the mechanical checks first with
+    ``admin_segments=False`` because a registered file route can carry a word
+    like ``settings`` in caller data; the registry's scope decides there.
+    """
     if (
         not isinstance(path, str)
         or not path.startswith("/rest/")
@@ -1249,8 +1259,10 @@ def _validate_path(
             category="validation",
             product=_supported_product(product),
         )
-    if not allow_admin and any(
-        segment in _ADMIN_SEGMENTS for segment in decoded_segments
+    if (
+        admin_segments
+        and not allow_admin
+        and any(segment in _ADMIN_SEGMENTS for segment in decoded_segments)
     ):
         # The message stays stable and flag-free: `api-get` has no --allow-admin,
         # so suggesting it there would be wrong. The registry uses the same
