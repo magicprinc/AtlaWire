@@ -527,8 +527,11 @@ def download_to_file(
     is reported as one transport error that keeps the real status. A request
     that fails before any response is one ``transport_error`` with no status.
     A local staging failure (directory, temporary file, write) is one
-    [AtlaWireError][atlawire.http.AtlaWireError] instead of a traceback. None of
-    these paths leaves a published file, a receipt or a staging ``.part`` name.
+    [AtlaWireError][atlawire.http.AtlaWireError] instead of a traceback. A
+    successful body or media header that exposes the active bearer is refused
+    with the shared generic credential-echo error before anything is written or
+    published. None of these paths leaves a published file, a receipt or a
+    staging ``.part`` name.
     """
     target = Path(destination)
     if target.exists():
@@ -558,7 +561,7 @@ def download_to_file(
         )
         try:
             written, digest = _write_binary_body(
-                response, temporary, path, max_bytes, product=product
+                response, temporary, path, max_bytes, product=product, token=token
             )
         finally:
             response.close()
@@ -620,8 +623,14 @@ def _write_binary_body(
     max_bytes: int,
     *,
     product: str,
+    token: str,
 ) -> tuple[int, str]:
-    """Validate the status, then read and write one complete bounded body."""
+    """Validate the status, then read and write one complete bounded body.
+
+    Before the payload is staged, the decoded bytes and the media header are
+    checked against the active bearer. An echo is refused whole, so the
+    successful read never writes or publishes a file that would disclose it.
+    """
     status = response.status_code
     if 300 <= status < 400:
         raise _error(
@@ -705,12 +714,27 @@ def _write_binary_body(
             product=product,
             method="GET",
         ) from None
+    _reject_file_echo(payload, response.headers.get("Content-Type"), token)
     try:
         with temporary.open("wb") as stream:
             stream.write(payload)
     except OSError:
         raise AtlaWireError(_LOCAL_WRITE_MESSAGE) from None
     return len(payload), hashlib.sha256(payload).hexdigest()
+
+
+def _reject_file_echo(payload: bytes, content_type: str | None, token: str) -> None:
+    """Refuse a successful file read that exposes the active bearer.
+
+    Latin-1 is a total, one-code-point-per-byte mapping that preserves every
+    ASCII character, so literal and ASCII-encoded token spellings in the decoded
+    bytes are visible to the shared guard. The media header is checked as text
+    because it is returned in the receipt. ``payload`` is unchanged when the
+    guard accepts it.
+    """
+    reject_credential_echo(payload.decode("latin-1"), tokens=(token,))
+    if content_type is not None:
+        reject_credential_echo(content_type, tokens=(token,))
 
 
 def _check_semantic_post(product: str, path: str) -> None:

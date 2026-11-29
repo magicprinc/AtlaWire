@@ -6,6 +6,7 @@ deliberately narrow: each one fails on a removed or inverted guard.
 
 import base64
 import gzip
+import hashlib
 import json
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -26,6 +27,11 @@ TOKEN = "synthetic-transport-safety-token"
 JSON = "application/json"
 SAFE_JSON = "application/json; charset=utf-8"
 ECHOED_MEDIA = f'application/json; note="{TOKEN}"'
+BINARY_ROUTE = "/rest/api/2/attachment/1/content"
+BINARY_MEDIA = "application/octet-stream"
+CLEAN_BYTES = b"known\x00\xff attachment bytes"
+PERCENT_TOKEN = TOKEN.replace("t", "%74", 1)
+BASE64_TOKEN = base64.b64encode(TOKEN.encode("utf-8")).decode("ascii")
 
 
 class _State:
@@ -65,11 +71,11 @@ def server():
         assert not thread.is_alive()
 
 
-def _download(base, destination):
+def _download(base, destination, path="/rest/api/2/attachment/1"):
     return sdk.download_to_file(
         "jira",
         base,
-        "/rest/api/2/attachment/1",
+        path,
         token=TOKEN,
         destination=destination,
         allow_http_loopback=True,
@@ -129,6 +135,90 @@ def test_download_to_file_does_not_clobber_an_existing_path(server, tmp_path):
         _download(base, destination)
 
     assert destination.read_bytes() == b"original"
+    _assert_no_staging(tmp_path)
+
+
+@pytest.mark.parametrize(
+    ("body", "content_type", "refused"),
+    [
+        (CLEAN_BYTES + b" " + TOKEN.encode(), BINARY_MEDIA, True),
+        (CLEAN_BYTES + b" " + PERCENT_TOKEN.encode(), BINARY_MEDIA, True),
+        (CLEAN_BYTES + b" " + BASE64_TOKEN.encode(), BINARY_MEDIA, True),
+        (CLEAN_BYTES, f'{BINARY_MEDIA}; note="{TOKEN}"', True),
+        (CLEAN_BYTES, f'{BINARY_MEDIA}; note="{PERCENT_TOKEN}"', True),
+        (CLEAN_BYTES, f'{BINARY_MEDIA}; note="{BASE64_TOKEN}"', True),
+        (CLEAN_BYTES, BINARY_MEDIA, False),
+    ],
+    ids=[
+        "body-literal",
+        "body-percent",
+        "body-base64",
+        "media-literal",
+        "media-percent",
+        "media-base64",
+        "clean",
+    ],
+)
+def test_download_to_file_refuses_a_credential_echo_before_publication(
+    server, tmp_path, body, content_type, refused
+):
+    """A successful file read never publishes or receipts an echoed bearer."""
+    state, base = server
+    state.body = body
+    state.headers = {"Content-Type": content_type}
+    destination = tmp_path / "attachment.bin"
+
+    if refused:
+        with pytest.raises(
+            AtlaWireError, match="response contained the session bearer"
+        ):
+            _download(base, destination, path=BINARY_ROUTE)
+        assert not destination.exists()
+        _assert_no_staging(tmp_path)
+        return
+
+    receipt = _download(base, destination, path=BINARY_ROUTE)
+
+    assert receipt == (
+        BINARY_MEDIA,
+        len(CLEAN_BYTES),
+        hashlib.sha256(CLEAN_BYTES).hexdigest(),
+    )
+    assert destination.read_bytes() == CLEAN_BYTES
+    _assert_no_staging(tmp_path)
+
+
+def test_binary_read_cli_refuses_an_echo_without_a_receipt(server, tmp_path):
+    state, base = server
+    state.body = CLEAN_BYTES
+    state.headers = {"Content-Type": ECHOED_MEDIA}
+    destination = tmp_path / "attachment.bin"
+
+    result = CliRunner().invoke(
+        cli,
+        [
+            "read",
+            "jira.attachment.content",
+            "--params",
+            '{"id": "1"}',
+            "--out",
+            str(destination),
+            "--base-url",
+            base,
+            "--token-from-env",
+            "--allow-http-loopback",
+        ],
+        env={"ATLAWIRE_JIRA_URL": base, "ATLAWIRE_JIRA_TOKEN": TOKEN},
+    )
+
+    assert result.exit_code == 1, result.output
+    document = json.loads(result.stdout)
+    assert document["ok"] is False
+    assert document["error"]["code"] == "read_error"
+    assert "response contained the session bearer" in document["error"]["message"]
+    assert "data" not in document
+    assert TOKEN not in result.output
+    assert not destination.exists()
     _assert_no_staging(tmp_path)
 
 
