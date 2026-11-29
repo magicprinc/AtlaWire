@@ -6,12 +6,28 @@ read and used to pass unconditionally: an undocumented route whose path names a
 change (the shape of Jira's `GET .../subtask/move`) would have been accepted. The
 audit now falls back to the path segments for exactly that case, and it refuses a
 parameter whose documented effect is a change.
+
+The three semantic POSTs are approved as an operation, not as an ID string: the
+product, method and route are part of the identity. A known POST ID carried onto
+a synthetic route, another product or another method is an unaudited operation
+and must be refused, while each real declared identity stays approved.
 """
 
 import importlib.util
 from pathlib import Path
 
+import pytest
+
 ROOT = Path(__file__).resolve().parents[1]
+
+# One audited semantic POST, stated here independently of the checker's table so
+# the binding is tested against the operation's declared identity.
+JIRA_SEARCH_POST = {
+    "id": "jira.search.post",
+    "product": "jira",
+    "method": "POST",
+    "path": "/rest/api/2/search",
+}
 
 
 def _checker():
@@ -90,3 +106,22 @@ def test_the_committed_registry_passes_the_weaker_audit_too():
     checker = _checker()
 
     assert checker.audit() == []
+
+
+@pytest.mark.parametrize(
+    ("overrides", "accepted"),
+    [
+        pytest.param({}, True, id="declared-identity"),
+        pytest.param({"path": "/synthetic/read"}, False, id="another-route"),
+        pytest.param({"product": "confluence"}, False, id="another-product"),
+        pytest.param({"method": "GET"}, False, id="another-method"),
+    ],
+)
+def test_a_semantic_post_is_approved_only_for_its_declared_identity(
+    overrides, accepted
+):
+    """The audited POST ID is approved per operation, not as a free ID string."""
+    checker = _checker()
+    entry = _entry(**{**JIRA_SEARCH_POST, **overrides})
+
+    assert bool(checker.audit([entry])) is not accepted
