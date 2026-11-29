@@ -65,7 +65,21 @@ def test_live_checks_accept_the_cli_list_shapes() -> None:
     _LIVE._validate("cql", _raw(CQL_ROWS), ("456",))
     _LIVE._validate("cql", _raw(CQL_ENVELOPE), ("123",))
     _LIVE._validate("comments", _raw(COMMENTS), ("9001",))
-    _LIVE._validate("comments", _raw(COMMENTS_ENVELOPE), ("9001",))
+
+
+def test_live_comments_require_a_complete_thread() -> None:
+    """A cut thread may contain the anchor; the smoke still must not pass it."""
+    with pytest.raises(_LIVE.LiveCheckError) as raised:
+        _LIVE._validate("comments", _raw(COMMENTS_ENVELOPE), ("9001",))
+    assert raised.value.category == "invalid_output"
+
+
+def test_live_cql_envelope_must_carry_the_continuation() -> None:
+    """A capped CQL result without ``next`` cannot be resumed, so it is invalid."""
+    without_next = {key: value for key, value in CQL_ENVELOPE.items() if key != "next"}
+    with pytest.raises(_LIVE.LiveCheckError) as raised:
+        _LIVE._validate("cql", _raw(without_next), ("123",))
+    assert raised.value.category == "invalid_output"
 
 
 def test_live_cql_envelope_is_only_for_a_capped_search() -> None:
@@ -105,6 +119,44 @@ def test_parity_rejects_a_complete_cql_object() -> None:
     complete = {**CQL_ENVELOPE, "truncated": False}
     with pytest.raises(_PARITY.ParityError):
         _PARITY.check_cql_parity(_raw(CQL_ROWS[:1]), _raw(complete), "123")
+
+
+def test_parity_rejects_a_capped_cql_object_without_next() -> None:
+    """The continuation is part of the capped envelope both checks promise."""
+    without_next = {key: value for key, value in CQL_ENVELOPE.items() if key != "next"}
+    with pytest.raises(_PARITY.ParityError) as raised:
+        _PARITY.check_cql_parity(_raw(CQL_ROWS[:1]), _raw(without_next), "123")
+    assert raised.value.category == "invalid_output"
+
+
+GREP_HEADER = b"# 1 hit(s), engine=archive, scanned=1, partial=False"
+GREP_ATLAWIRE = {
+    "hits": [{"file": "src/Main.java", "line": 7}],
+    "complete": True,
+    "truncated": False,
+}
+
+
+def _grep_page(line: bytes) -> bytes:
+    return GREP_HEADER + b"\n" + line + b"\n"
+
+
+def test_parity_reads_the_first_line_number_after_the_path() -> None:
+    """Ordinary source text may contain ``:42: ``; the wire line is 7."""
+    bbk = _grep_page(b'src/Main.java:7: String s = "report:42: ready";')
+    _PARITY.check_repo_grep_parity(bbk, _raw(GREP_ATLAWIRE), "src/Main.java")
+
+
+def test_parity_refuses_a_same_named_file_outside_the_fixture() -> None:
+    """A root-level Main.java is not the approved nested fixture path."""
+    bbk = (
+        b"# 2 hit(s), engine=archive, scanned=2, partial=False\n"
+        b"Main.java:7: class Main {}\n"
+        b"src/Main.java:7: class Main {}\n"
+    )
+    with pytest.raises(_PARITY.InconclusiveError) as raised:
+        _PARITY.check_repo_grep_parity(bbk, _raw(GREP_ATLAWIRE), "src/Main.java")
+    assert raised.value.reason == "grep_fixture_ambiguous"
 
 
 TOKEN = "synthetic-live-parser-token"
@@ -172,13 +224,28 @@ def test_cli_loopback_output_is_accepted_by_the_live_parsers(server) -> None:
         {
             "startAt": 0,
             "maxResults": 1,
-            "total": 60,
+            "total": 1,
             "comments": [{"id": "9001", "body": "hi"}],
         },
     )
     assert comments.exit_code == 0, comments.stderr
-    assert json.loads(comments.stdout)["truncated"] is True
+    assert isinstance(json.loads(comments.stdout), list)
     _LIVE._validate("comments", comments.stdout.encode(), ("9001",))
+
+    cut = _invoke(
+        server,
+        ("issue-comments", "DEMO-42", "--limit", "1"),
+        "jira",
+        {
+            "startAt": 0,
+            "maxResults": 1,
+            "total": 60,
+            "comments": [{"id": "9001", "body": "hi"}],
+        },
+    )
+    assert cut.exit_code == 0, cut.stderr
+    with pytest.raises(_LIVE.LiveCheckError):
+        _LIVE._validate("comments", cut.stdout.encode(), ("9001",))
 
 
 _SAVED_SECRET = "synthetic-saved-profile-value"

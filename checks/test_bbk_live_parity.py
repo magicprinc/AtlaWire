@@ -262,7 +262,9 @@ _BBK_GREP_HEADER = re.compile(
     r"# (?P<count>[0-9]+) hit\(s\), engine=(?:archive|fanout|listing), "
     r"scanned=[0-9]+, partial=(?P<partial>True|False)"
 )
-_BBK_GREP_HIT = re.compile(r"^(?P<file>.+):(?P<line>[1-9][0-9]*): (?P<text>.*)$")
+# Non-greedy path: BBK prints `file:line: text`, so the first `:<n>: ` is the
+# separator. Source text may itself contain `something:42: `.
+_BBK_GREP_HIT = re.compile(r"^(?P<file>.+?):(?P<line>[1-9][0-9]*): (?P<text>.*)$")
 
 # Every failure category this suite may report. A typo is a harness bug, not a
 # server result, and is rejected before it can be shown as a check outcome.
@@ -283,6 +285,7 @@ PARITY_CATEGORIES = frozenset(
 INCONCLUSIVE_REASONS = frozenset(
     {
         "author_comment_fixture_not_in_both",
+        "grep_fixture_ambiguous",
         "grep_fixture_no_hit",
         "grep_partial",
         "grep_limit_reached",
@@ -725,16 +728,30 @@ def _json(raw: bytes) -> object:
         raise ParityError("invalid_output") from None
 
 
-def _envelope_rows(value: dict[str, object], *, capped: bool) -> list[object]:
-    """Validate the rows/truncated/total envelope AtlaWire prints."""
+def _envelope_rows(
+    value: dict[str, object], *, capped: bool, next_link: bool = False
+) -> list[object]:
+    """Validate the rows/truncated/total envelope AtlaWire prints.
+
+    ``cql`` also promises ``next``: a capped search without it cannot be
+    resumed, so a comparison that ignored the key would accept a broken shape.
+    """
     rows = value.get("rows")
     truncated = value.get("truncated")
     total = value.get("total")
+    next_value = value.get("next")
     if (
         not isinstance(rows, list)
         or not isinstance(truncated, bool)
         or (capped and not truncated)
         or "total" not in value
+        or (
+            next_link
+            and (
+                "next" not in value
+                or (next_value is not None and not isinstance(next_value, str))
+            )
+        )
         or (
             total is not None
             and (isinstance(total, bool) or not isinstance(total, int) or total < 0)
@@ -754,7 +771,7 @@ def _list_rows(
     AtlaWire ``cql`` prints it only when capped (``capped``), otherwise an
     array.
     """
-    if envelope not in {"array", "required", "capped"}:
+    if envelope not in {"array", "required", "capped", "cql"}:
         raise ParityError("invalid_plan")
     value = _json(raw)
     if envelope == "required":
@@ -762,9 +779,9 @@ def _list_rows(
             raise ParityError("invalid_output")
         value = _envelope_rows(value, capped=False)
     elif isinstance(value, dict):
-        if envelope != "capped":
+        if envelope not in {"capped", "cql"}:
             raise ParityError("invalid_output")
-        value = _envelope_rows(value, capped=True)
+        value = _envelope_rows(value, capped=True, next_link=envelope == "cql")
     if not isinstance(value, list):
         raise ParityError("invalid_output")
     if len(value) > limit:
@@ -964,7 +981,12 @@ def check_repo_grep_parity(
     expected_path: str,
     limit: int = GREP_LIMIT,
 ) -> None:
-    """Compare stable file/line hits and require the expected file in both."""
+    """Compare stable file/line hits for one exact fixture file.
+
+    The case is defined for the one known nested path. A basename glob can also
+    match a different file with the same name, so a hit outside that path makes
+    the case inconclusive instead of being compared as if it were the fixture.
+    """
     bbk_hits, bbk_partial = _bbk_grep_page(bbk_raw, limit)
     atlawire_hits, complete, truncated = _atlawire_grep_page(atlawire_raw, limit)
     if bbk_partial:
@@ -979,6 +1001,9 @@ def check_repo_grep_parity(
     atlawire_files = {path for path, _ in atlawire_hits}
     if expected_path not in bbk_files or expected_path not in atlawire_files:
         raise InconclusiveError("grep_fixture_no_hit")
+    if bbk_files - {expected_path} or atlawire_files - {expected_path}:
+        # Another file matched the same basename; the fixture is ambiguous.
+        raise InconclusiveError("grep_fixture_ambiguous")
     if set(bbk_hits) != set(atlawire_hits):
         raise ParityError("parity_mismatch")
 
@@ -1011,7 +1036,7 @@ def check_cql_parity(
     """Compare ordered Confluence content IDs and require the expected ID."""
     _compare(
         list(_content_ids(bbk_raw, limit)),
-        list(_content_ids(atlawire_raw, limit, envelope="capped")),
+        list(_content_ids(atlawire_raw, limit, envelope="cql")),
         expected_id,
     )
 
