@@ -6,7 +6,7 @@ build-backend = "hatchling.build"
 name = "atlawire"
 description = "Command-line interface and library for self-hosted Jira, Confluence, and Bitbucket."
 readme = "README.md"
-requires-python = ">=3.15"
+requires-python = ">=3.14"
 dynamic = ["version"]
 dependencies = [
     "click>=8.2",
@@ -35,7 +35,7 @@ path = "src/atlawire/__init__.py"
 packages = ["src/atlawire"]
 
 [tool.ruff]
-target-version = "py315"
+target-version = "py314"
 line-length = 88
 
 [tool.ruff.lint]

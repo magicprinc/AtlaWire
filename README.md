@@ -25,11 +25,11 @@ not replace opening the underlying issue, page, or file as evidence.
   writes exist: `login` saves one token to the credentials file, and
   `--out` on `read`/`attachment-get` writes one new file and prints a receipt.
 - The package is unpublished and installed editably from this checkout. CPython
-  3.15 is the only tested runtime. A wheel builds offline with the pinned
+  3.14 is the tested runtime. A wheel builds offline with the pinned
   Hatchling backend; a wheel build and install into a target directory is
   exercised, while a clean install on a fresh machine is still unverified.
 - The offline suite in `tests/` is specification-first and runs with the installed
-  CPython 3.15 (`python -B -m pytest -p no:cacheprovider -q tests`). It covers unit,
+  CPython 3.14 (`python -B -m pytest -p no:cacheprovider -q tests`). It covers unit,
   adapter-boundary, and in-process Click-runner loopback behaviour and never contacts
   a real instance. The installed console entry point is verified manually against a
   built wheel, not by this suite. A green suite is not release approval and does not
@@ -73,14 +73,14 @@ deliberately excluded from AtlaWire.
 
 ## Install from source
 
-Use CPython 3.15. From the repository root:
+Use CPython 3.14. From the repository root:
 
 ```shell
 python -m pip install --user -e .
 python -m atlawire --help
 ```
 
-This installs into the current user's Python 3.15 installation; it does not create a
+This installs into the current user's Python 3.14 installation; it does not create a
 project virtual environment. To add the test/quality tools to the same Python:
 
 ```shell
@@ -1039,11 +1039,11 @@ or `bbk` for uncovered workflows and record the gap in the feedback template.
 
 ## Testing
 
-Run the offline tests with the installed CPython 3.15 and no project virtual
+Run the offline tests with the installed CPython 3.14 and no project virtual
 environment:
 
 ```shell
-C:/Python315/python.exe -B -m pytest -p no:cacheprovider -q tests
+C:/Z/py/.venv/Scripts/python.exe -B -m pytest -p no:cacheprovider -q tests
 ```
 
 The suite includes unit, adapter-boundary, and installed-CLI loopback tests. It
