@@ -666,7 +666,7 @@ def _get_json(
             )
             if allow_no_content and response.status_code == 204:
                 return _NO_CONTENT
-            payload = _read_limited(
+            payload = read_encoded_limited(
                 response, limit=_JSON_LIMIT, message=_JSON_LIMIT_MESSAGE
             )
     except requests.Timeout:
@@ -750,7 +750,7 @@ def post_json_object(
                 product=_session_product(session),
                 detail=_server_detail(response, session),
             )
-            data = _read_limited(
+            data = read_encoded_limited(
                 response, limit=_JSON_LIMIT, message=_JSON_LIMIT_MESSAGE
             )
     except requests.Timeout:

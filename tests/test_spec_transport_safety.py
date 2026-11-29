@@ -21,6 +21,7 @@ from atlawire.http import (
     bearer_session,
     get_json_object,
     get_text,
+    post_json_object,
 )
 
 TOKEN = "synthetic-transport-safety-token"
@@ -51,7 +52,7 @@ def server():
     class Handler(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.0"
 
-        def do_GET(self):
+        def _serve(self):
             self.send_response(state.status)
             for name, value in state.headers.items():
                 self.send_header(name, value)
@@ -65,6 +66,14 @@ def server():
             )
             self.end_headers()
             self.wfile.write(state.body)
+
+        def do_GET(self):
+            self._serve()
+
+        def do_POST(self):
+            length = int(self.headers.get("Content-Length") or 0)
+            self.rfile.read(length)
+            self._serve()
 
         def log_message(self, *args):
             pass
@@ -300,6 +309,33 @@ def test_request_json_rejects_a_gzip_member_missing_its_trailer(server):
         sdk.get_json(
             "jira", base, "/rest/api/2/myself", token=TOKEN, allow_http_loopback=True
         )
+
+
+@pytest.mark.parametrize("method", ["GET", "POST"])
+@pytest.mark.parametrize("complete", [True, False], ids=["complete", "truncated"])
+def test_typed_json_requires_a_complete_gzip_member(server, method, complete):
+    """INTEGRITY-01: both typed verbs verify the gzip trailer before decoding."""
+    state, base = server
+    member = gzip.compress(b'{"key": "DEMO-1"}')
+    state.body = member if complete else member[:-8]
+    state.headers = {"Content-Type": JSON, "Content-Encoding": "gzip"}
+
+    def read():
+        with bearer_session(TOKEN) as session:
+            if method == "GET":
+                return get_json_object(
+                    session, base + "/rest/api/2/issue/DEMO-1", params={}
+                )
+            return post_json_object(
+                session, base + "/rest/api/2/issue/DEMO-1", body={"synthetic": True}
+            )
+
+    if complete:
+        assert read() == {"key": "DEMO-1"}
+    else:
+        with pytest.raises(AtlaWireError) as caught:
+            read()
+        assert caught.value.category == "transport"
 
 
 @pytest.mark.parametrize("literal", [b"1e999", b"-1e999", b"NaN", b"Infinity"])
