@@ -183,23 +183,9 @@ class SdkRequestError(AtlaWireError):
         self.body_truncated = body_truncated
 
     def to_dict(self, *, product: str, token: str) -> dict[str, object]:
-        body = _redact(self.body, token)
-        parsed: object | None = None
-        if body:
-            try:
-                parsed = _strict_json(body)
-            except ValueError, RecursionError:
-                parsed = None
-        if (
-            body is not None
-            and token
-            and parsed is not None
-            # A JSON escape can hide an ASCII token from the raw wire scan; the
-            # decoded document is the representation that would be published.
-            and _contains_echoed_token(parsed, _echo_needles(token))
-        ):
-            body = "[REDACTED]"
-            parsed = None
+        body, content_type, parsed = _sanitize_diagnostic(
+            self.body, self.content_type, token, self.body_truncated
+        )
         return {
             "ok": False,
             "product": product,
@@ -209,12 +195,50 @@ class SdkRequestError(AtlaWireError):
                 "classification": self.classification,
                 "message": self.message,
                 "path": self.path,
-                "content_type": self.content_type,
+                "content_type": content_type,
                 "body": body,
                 "body_json": parsed,
                 "body_truncated": self.body_truncated,
             },
         }
+
+
+def _sanitize_diagnostic(
+    body: str | None,
+    content_type: str | None,
+    token: str,
+    body_truncated: bool,
+) -> tuple[str | None, str | None, object | None]:
+    """Return the body, media type and parsed body that are safe to publish.
+
+    The raw scan catches literal and common encoded spellings. A JSON escape can
+    hide an ASCII token from that scan, so the decoded document is checked too;
+    it is the representation a caller would publish. A media type has no useful
+    excerpt, so an echo removes it rather than rewriting it. A truncated excerpt
+    cannot be decoded as a whole, so under an active token it is hidden and only
+    the truncation flag remains.
+    """
+    safe_body = _redact(body, token)
+    parsed: object | None = None
+    if safe_body:
+        try:
+            parsed = _strict_json(safe_body)
+        except ValueError, RecursionError:
+            parsed = None
+    needles = _echo_needles(token)
+    if (
+        safe_body is not None
+        and token
+        and (
+            body_truncated
+            or (parsed is not None and _contains_echoed_token(parsed, needles))
+        )
+    ):
+        safe_body = "[REDACTED]"
+        parsed = None
+    if content_type is not None and token and _contains_token(content_type, needles):
+        content_type = None
+    return safe_body, content_type, parsed
 
 
 def _redact(value: str | None, token: str) -> str | None:
@@ -467,6 +491,11 @@ def request_json_with_status(
             retryable=normalized == "GET",
             product=product,
         )
+    except SdkRequestError as exc:
+        exc.body, exc.content_type, _ = _sanitize_diagnostic(
+            exc.body, exc.content_type, token, exc.body_truncated
+        )
+        raise
     finally:
         client.close()
     if payload is not None:
@@ -536,6 +565,11 @@ def download_to_file(
         content_type = response.headers.get("Content-Type")
         publish_new_file(temporary, target)
         return content_type, written, digest
+    except SdkRequestError as exc:
+        exc.body, exc.content_type, _ = _sanitize_diagnostic(
+            exc.body, exc.content_type, token, exc.body_truncated
+        )
+        raise
     finally:
         client.close()
         if temporary is not None:

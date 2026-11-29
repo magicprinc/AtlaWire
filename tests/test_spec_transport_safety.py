@@ -6,6 +6,7 @@ deliberately narrow: each one fails on a removed or inverted guard.
 
 import base64
 import gzip
+import json
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -23,6 +24,8 @@ from atlawire.http import (
 
 TOKEN = "synthetic-transport-safety-token"
 JSON = "application/json"
+SAFE_JSON = "application/json; charset=utf-8"
+ECHOED_MEDIA = f'application/json; note="{TOKEN}"'
 
 
 class _State:
@@ -297,3 +300,130 @@ def test_sdk_error_body_keeps_an_unrelated_excerpt():
     document = error.to_dict(product="jira", token=token)
 
     assert document["error"]["body"] == body
+
+
+def _sdk_error(base):
+    with pytest.raises(sdk.SdkRequestError) as caught:
+        sdk.get_json(
+            "jira",
+            base,
+            "/rest/api/2/myself",
+            token=TOKEN,
+            allow_http_loopback=True,
+        )
+    return caught.value
+
+
+def test_sdk_http_error_refuses_an_escaped_body_and_media_echo(server):
+    """SEC-01: no response-derived echo reaches either public field."""
+    state, base = server
+    escaped = TOKEN.replace("t", chr(92) + "u0074", 1)
+    state.status = 400
+    state.body = ('{"errorMessages":["' + escaped + '"]}').encode()
+    state.headers = {"Content-Type": ECHOED_MEDIA}
+
+    error = _sdk_error(base)
+
+    assert (error.status, error.code, error.classification) == (
+        400,
+        "http_400",
+        "client_error",
+    )
+    assert escaped not in (error.body or "")
+    assert TOKEN not in (error.content_type or "")
+
+
+def test_sdk_http_error_keeps_a_clean_body_and_media(server):
+    """Negative control: a safe diagnostic keeps its excerpt and media type."""
+    state, base = server
+    body = '{"errorMessages": ["Field is invalid."]}'
+    state.status = 400
+    state.body = body.encode()
+    state.headers = {"Content-Type": SAFE_JSON}
+
+    error = _sdk_error(base)
+
+    assert (error.status, error.code, error.classification) == (
+        400,
+        "http_400",
+        "client_error",
+    )
+    assert error.body == body
+    assert error.content_type == SAFE_JSON
+
+
+def test_sdk_invalid_json_refuses_a_body_echo(server):
+    """The decoding failure is a second response-backed exception branch."""
+    state, base = server
+    state.status = 200
+    state.body = b"<html>rejected " + TOKEN.encode() + b"</html>"
+    state.headers = {"Content-Type": SAFE_JSON}
+
+    error = _sdk_error(base)
+
+    assert (error.status, error.code, error.classification) == (
+        200,
+        "invalid_response",
+        "invalid_response",
+    )
+    assert (error.category, error.http_status) == ("upstream", 200)
+    assert TOKEN not in (error.body or "")
+
+
+def test_sdk_truncated_escaped_body_is_hidden(server):
+    """A truncated excerpt cannot be parsed, so an escaped echo must not survive."""
+    state, base = server
+    escaped = TOKEN.replace("t", chr(92) + "u0074", 1)
+    state.status = 400
+    state.body = (
+        '{"errorMessages":["' + escaped + '"],"padding":"' + "x" * 9000 + '"}'
+    ).encode()
+    state.headers = {"Content-Type": SAFE_JSON}
+
+    error = _sdk_error(base)
+
+    assert (error.status, error.code, error.classification) == (
+        400,
+        "http_400",
+        "client_error",
+    )
+    assert error.body_truncated is True
+    assert escaped not in (error.body or "")
+    assert TOKEN not in (error.body or "")
+    assert TOKEN not in str(error)
+    assert error.content_type == SAFE_JSON
+
+
+def test_api_get_error_json_refuses_a_media_echo(server):
+    """The CLI contract owns the shape; this case owns the leaked header."""
+    state, base = server
+    body = '{"errorMessages": ["Field is invalid."]}'
+    state.status = 400
+    state.body = body.encode()
+    state.headers = {"Content-Type": ECHOED_MEDIA}
+
+    result = CliRunner().invoke(
+        cli,
+        [
+            "api-get",
+            "jira",
+            "/rest/api/2/myself",
+            "--base-url",
+            base,
+            "--token-from-env",
+            "--allow-http-loopback",
+        ],
+        env={"ATLAWIRE_JIRA_URL": base, "ATLAWIRE_JIRA_TOKEN": TOKEN},
+    )
+
+    assert result.exit_code == 1, result.output
+    error = json.loads(result.stdout)["error"]
+    assert (error["status"], error["code"], error["classification"]) == (
+        400,
+        "http_400",
+        "client_error",
+    )
+    assert error["body"] == body
+    assert TOKEN not in (error["content_type"] or "")
+    assert TOKEN not in result.stdout
+    assert TOKEN not in result.stderr
