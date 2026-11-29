@@ -522,6 +522,22 @@ def test_search_cql_with_metadata_is_complete_at_total_size(server) -> None:
     assert result["next"] is None
 
 
+def test_search_cql_with_metadata_reports_a_continuation_at_total_size(server) -> None:
+    """A continuation is reported without following it at the row limit."""
+    httpd, base = server
+    _queue(httpd, _cql_page([_cql_row(1)], total=1, next_link="?start=1&limit=1"))
+
+    result = confluence.search_cql_with_metadata(
+        base, CQL, token=TOKEN, limit=1, allow_http_loopback=True
+    )
+
+    assert result["truncated"] is True
+    assert result["total"] == 1
+    assert result["next"] == "?start=1&limit=1"
+    assert [row["id"] for row in result["rows"]] == ["1"]
+    assert _only_call(httpd)[2] == {"cql": [CQL], "start": ["0"], "limit": ["1"]}
+
+
 def test_search_cql_keeps_the_plain_list_and_query(server) -> None:
     """The legacy function still returns a bare list with the same request."""
     httpd, base = server
@@ -599,18 +615,22 @@ def test_prs_cli_forwards_role_and_resolves_username(server) -> None:
     }
 
 
-def test_cql_cli_prints_the_truncation_object(server) -> None:
+@pytest.mark.parametrize(("total", "next_link"), [(3, None), (1, "?start=1&limit=1")])
+def test_cql_cli_prints_the_truncation_object(server, total, next_link) -> None:
     """A capped ``cql`` prints the metadata object instead of a bare array."""
     httpd, _ = server
-    _queue(httpd, _cql_page([_cql_row(1)], total=3))
+    _queue(httpd, _cql_page([_cql_row(1)], total=total, next_link=next_link))
 
     result = _invoke(httpd, ("cql", CQL, "--limit", "1", "--json"), "confluence")
 
     assert result.exit_code == 0, result.stderr
     printed = json.loads(result.stdout)
+    assert isinstance(printed, dict)
     assert printed["truncated"] is True
-    assert printed["total"] == 3
+    assert printed["total"] == total
+    assert printed["next"] == next_link
     assert [row["id"] for row in printed["rows"]] == ["1"]
+    _only_call(httpd)
 
 
 def test_children_cli_prints_the_truncation_object(server) -> None:

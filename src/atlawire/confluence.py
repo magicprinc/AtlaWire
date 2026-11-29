@@ -623,7 +623,8 @@ def search_cql_with_metadata(
         )
     return ContentSearchMetadata(
         rows=collected.rows,
-        truncated=collected.truncated,
+        # CQL reports a continuation even when totalSize matches the rows read.
+        truncated=collected.truncated or bool(collected.next),
         total=collected.total,
         next=collected.next,
     )
