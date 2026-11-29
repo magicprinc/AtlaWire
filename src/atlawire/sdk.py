@@ -687,10 +687,10 @@ def _write_binary_body(
             limit=max_bytes,
             message=f"The response exceeds the {max_bytes}-byte limit.",
         )
-    except AtlaWireError as exc:
-        if exc.category == "transport":
-            # An interrupted or undecodable body must not surface as a
-            # traceback or leave a partial file behind.
+    except (requests.RequestException, AtlaWireError) as exc:
+        if isinstance(exc, requests.RequestException) or exc.category == "transport":
+            # Both an interrupted stream and an incomplete gzip member already
+            # have a response status; report it without exposing transport details.
             raise SdkRequestError(
                 status=status,
                 code="transport_error",

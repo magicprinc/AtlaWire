@@ -32,6 +32,7 @@ BINARY_MEDIA = "application/octet-stream"
 CLEAN_BYTES = b"known\x00\xff attachment bytes"
 PERCENT_TOKEN = TOKEN.replace("t", "%74", 1)
 BASE64_TOKEN = base64.b64encode(TOKEN.encode("utf-8")).decode("ascii")
+TRANSPORT_MESSAGE = "Request failed; check connectivity and TLS settings."
 
 
 class _State:
@@ -39,6 +40,8 @@ class _State:
         self.status = 200
         self.body = b""
         self.headers: dict[str, str] = {}
+        # Overrides the announced length; a larger value serves a short body.
+        self.declared_length: int | None = None
 
 
 @pytest.fixture
@@ -52,7 +55,14 @@ def server():
             self.send_response(state.status)
             for name, value in state.headers.items():
                 self.send_header(name, value)
-            self.send_header("Content-Length", str(len(state.body)))
+            self.send_header(
+                "Content-Length",
+                str(
+                    state.declared_length
+                    if state.declared_length is not None
+                    else len(state.body)
+                ),
+            )
             self.end_headers()
             self.wfile.write(state.body)
 
@@ -82,6 +92,25 @@ def _download(base, destination, path="/rest/api/2/attachment/1"):
     )
 
 
+def _invoke_binary_read(base, destination):
+    return CliRunner().invoke(
+        cli,
+        [
+            "read",
+            "jira.attachment.content",
+            "--params",
+            '{"id": "1"}',
+            "--out",
+            str(destination),
+            "--base-url",
+            base,
+            "--token-from-env",
+            "--allow-http-loopback",
+        ],
+        env={"ATLAWIRE_JIRA_URL": base, "ATLAWIRE_JIRA_TOKEN": TOKEN},
+    )
+
+
 def _assert_no_staging(directory):
     assert list(directory.glob(".*.part")) == []
 
@@ -106,6 +135,32 @@ def test_download_to_file_rejects_incomplete_gzip(server, tmp_path, payload):
     with pytest.raises((sdk.SdkRequestError, AtlaWireError)):
         _download(base, destination)
 
+    assert not destination.exists()
+    _assert_no_staging(tmp_path)
+
+
+def test_download_to_file_reports_a_short_identity_body_as_a_transport_error(
+    server, tmp_path
+):
+    """A 200 cut before its Content-Length is one generic transport error."""
+    state, base = server
+    state.body = b"known attachment bytes cut short"
+    state.declared_length = len(state.body) + 16
+    state.headers = {"Content-Type": BINARY_MEDIA}
+    destination = tmp_path / "attachment.bin"
+
+    with pytest.raises(sdk.SdkRequestError) as caught:
+        _download(base, destination, path=BINARY_ROUTE)
+
+    error = caught.value
+    assert (error.status, error.code, error.classification) == (
+        200,
+        "transport_error",
+        "transport",
+    )
+    assert (error.category, error.http_status) == ("transport", None)
+    assert error.message == TRANSPORT_MESSAGE
+    assert error.content_type == BINARY_MEDIA
     assert not destination.exists()
     _assert_no_staging(tmp_path)
 
@@ -194,28 +249,42 @@ def test_binary_read_cli_refuses_an_echo_without_a_receipt(server, tmp_path):
     state.headers = {"Content-Type": ECHOED_MEDIA}
     destination = tmp_path / "attachment.bin"
 
-    result = CliRunner().invoke(
-        cli,
-        [
-            "read",
-            "jira.attachment.content",
-            "--params",
-            '{"id": "1"}',
-            "--out",
-            str(destination),
-            "--base-url",
-            base,
-            "--token-from-env",
-            "--allow-http-loopback",
-        ],
-        env={"ATLAWIRE_JIRA_URL": base, "ATLAWIRE_JIRA_TOKEN": TOKEN},
-    )
+    result = _invoke_binary_read(base, destination)
 
     assert result.exit_code == 1, result.output
     document = json.loads(result.stdout)
     assert document["ok"] is False
     assert document["error"]["code"] == "read_error"
     assert "response contained the session bearer" in document["error"]["message"]
+    assert "data" not in document
+    assert TOKEN not in result.output
+    assert not destination.exists()
+    _assert_no_staging(tmp_path)
+
+
+def test_binary_read_cli_reports_a_short_identity_body_as_a_transport_error(
+    server, tmp_path
+):
+    """The named command keeps its JSON envelope when the body is cut short."""
+    state, base = server
+    state.body = b"known attachment bytes cut short"
+    state.declared_length = len(state.body) + 16
+    state.headers = {"Content-Type": BINARY_MEDIA}
+    destination = tmp_path / "attachment.bin"
+
+    result = _invoke_binary_read(base, destination)
+
+    assert result.stdout, "the named command must print its JSON envelope"
+    assert result.exit_code == 1, result.output
+    document = json.loads(result.stdout)
+    error = document["error"]
+    assert document["ok"] is False
+    assert (error["status"], error["code"], error["classification"]) == (
+        200,
+        "transport_error",
+        "transport",
+    )
+    assert error["message"] == TRANSPORT_MESSAGE
     assert "data" not in document
     assert TOKEN not in result.output
     assert not destination.exists()
