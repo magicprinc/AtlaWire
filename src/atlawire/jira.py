@@ -917,8 +917,10 @@ def search_all_issues(
     later requests ask for no more than that value, up to 100. Reading stops at
     ``limit``, once ``startAt`` reaches the reported ``total``, or at an empty
     page when the response carries no ``total``; an empty page before the
-    reported total fails instead of claiming a complete result. ``max_pages``
-    bounds the request count: it must be between 1 and 1000, and the default
+    reported total fails instead of claiming a complete result. A total
+    reported by an earlier page survives a later page that omits it, and a
+    different later value fails the read instead of silently replacing it.
+    ``max_pages`` bounds the request count: it must be between 1 and 1000, and the default
     100 pages matches the other paged readers in this module and covers up to
     10 000 issues at the 100-issue page size. A longer walk must pass a larger
     budget; an exhausted budget raises instead of returning a partial list.
@@ -956,8 +958,10 @@ def search_all_issues_with_metadata(
     ``limit=None`` обход полный и ``truncated`` ложно. Если лимит достигнут,
     ``truncated`` истинно при известном ``total`` больше числа строк, а при
     отсутствии ``total`` — консервативно, потому что полноту доказать нельзя.
-    Дополнительного запроса ради метаданных не делается. Прочие параметры и
-    ограничения совпадают с :func:`search_all_issues`.
+    Дополнительного запроса ради метаданных не делается; известный ``total``
+    сохраняется, когда поздняя страница его не прислала, а другое позднее
+    значение отклоняется. Прочие параметры и ограничения совпадают с
+    :func:`search_all_issues`.
     """
     if not isinstance(jql, str) or not jql.strip():
         raise AtlaWireError("Expected a non-empty JQL query.")
@@ -1821,6 +1825,7 @@ def _read_all_issues(
     rows: list[dict[str, object]] = []
     start = 0
     page_size = _SEARCH_ALL_PAGE_SIZE
+    known_total: int | None = None
     for _ in range(max_pages):
         remaining = None if limit is None else limit - len(rows)
         size = page_size if remaining is None else min(page_size, remaining)
@@ -1837,18 +1842,25 @@ def _read_all_issues(
         issues, total, advertised = _all_issues_page(page, start=start, requested=size)
         if advertised is not None:
             page_size = min(advertised, _SEARCH_ALL_PAGE_SIZE)
-        if total is not None and start + len(issues) > total:
+        if total is not None:
+            # Поздняя страница может не прислать ``total``; уже известное
+            # значение не забывается, а другое значение — признак нестабильной
+            # выдачи, а не повод молча принять новое.
+            if known_total is not None and total != known_total:
+                raise AtlaWireError("Jira search total changed between pages.")
+            known_total = total
+        if known_total is not None and start + len(issues) > known_total:
             raise AtlaWireError("Inconsistent Jira search pagination metadata.")
         rows.extend(issues)
         if limit is not None and len(rows) >= limit:
             # Лимит остановил обход: полноту подтверждает только ``total``.
-            truncated = total is None or total > len(rows)
-            return rows, truncated, total
+            truncated = known_total is None or known_total > len(rows)
+            return rows, truncated, known_total
         if not issues:
-            _check_search_end(start, total)
-            return rows, False, total
-        if total is not None and start + len(issues) >= total:
-            return rows, False, total
+            _check_search_end(start, known_total)
+            return rows, False, known_total
+        if known_total is not None and start + len(issues) >= known_total:
+            return rows, False, known_total
         start += len(issues)
     raise AtlaWireError(
         "Jira search exceeded the page limit; narrow the query or raise max_pages."

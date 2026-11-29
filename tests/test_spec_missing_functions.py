@@ -348,6 +348,55 @@ def test_search_all_issues_rejects_empty_page_before_total(server):
     )
 
 
+@pytest.mark.parametrize("limit", [None, 2])
+def test_search_all_issues_keeps_a_known_total_when_the_next_page_omits_it(
+    server, limit
+):
+    httpd, base = server
+    # The later page omits total, but the first page already proved two matches
+    # exist. The walk is complete and must not ask for a third page.
+    load(httpd, 200, search_page(0, [ISSUE_ONE], 2, max_results=1))
+    load(httpd, 200, search_page(1, [ISSUE_TWO], max_results=1))
+    assert jira.search_all_issues_with_metadata(
+        base, JQL, token=TOKEN, limit=limit, allow_http_loopback=True
+    ) == {"rows": [ISSUE_ONE, ISSUE_TWO], "truncated": False, "total": 2}
+    assert len(httpd.calls) == 2
+    assert httpd.unexpected == []
+
+
+def test_search_all_issues_rejects_an_empty_page_after_a_known_total(server):
+    httpd, base = server
+    # The empty page omits total; a reader that keeps only the current page's
+    # value would accept it as the end although three matches were announced.
+    load(httpd, 200, search_page(0, [ISSUE_ONE, ISSUE_TWO], 3, max_results=2))
+    load(httpd, 200, search_page(2, [], max_results=2))
+    with pytest.raises(AtlaWireError, match="empty page"):
+        jira.search_all_issues(base, JQL, token=TOKEN, allow_http_loopback=True)
+    assert len(httpd.calls) == 2
+    assert httpd.unexpected == []
+
+
+def test_search_all_issues_rejects_a_changed_total(server):
+    httpd, base = server
+    load(httpd, 200, search_page(0, [ISSUE_ONE], 3, max_results=1))
+    load(httpd, 200, search_page(1, [ISSUE_TWO], 4, max_results=1))
+    with pytest.raises(AtlaWireError, match="total changed"):
+        jira.search_all_issues(base, JQL, token=TOKEN, allow_http_loopback=True)
+    assert len(httpd.calls) == 2
+    assert httpd.unexpected == []
+
+
+def test_search_all_issues_allows_pages_that_never_report_a_total(server):
+    httpd, base = server
+    load(httpd, 200, search_page(0, [ISSUE_ONE], max_results=1))
+    load(httpd, 200, search_page(1, [], max_results=1))
+    assert jira.search_all_issues_with_metadata(
+        base, JQL, token=TOKEN, allow_http_loopback=True
+    ) == {"rows": [ISSUE_ONE], "truncated": False, "total": None}
+    assert len(httpd.calls) == 2
+    assert httpd.unexpected == []
+
+
 @pytest.mark.parametrize("max_pages", [0, -1, True, 1.5])
 def test_search_all_issues_rejects_invalid_page_budget(server, max_pages):
     httpd, base = server
