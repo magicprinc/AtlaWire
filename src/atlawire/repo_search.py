@@ -408,6 +408,9 @@ def _bytes_search(
         ignore_case=ignore_case,
         timeout_s=min(regex_timeout_s, timeout_s),
     )
+    # The budget covers repository enumeration as well: time spent listing has
+    # already been spent by the caller waiting for this call.
+    deadline = _monotonic() + timeout_s
     targets, reason = _repository_targets(
         base,
         token=token,
@@ -424,7 +427,6 @@ def _bytes_search(
     repositories_total = len(selected)
     repo_capped = len(selected) > max_repos
     selected = selected[:max_repos]
-    deadline = _monotonic() + timeout_s
 
     def run(target: tuple[str, str]) -> _RepoOutcome | None:
         # An expired budget starts no further work: no default-branch, listing
@@ -630,13 +632,23 @@ def _scan_files(
     if _remaining(deadline) is None:
         # The budget expired before this repository's listing was requested.
         return _outcome([], 0, 0, 0, True)
-    names = list_repository_files(
-        base,
-        repo,
-        token=token,
-        at=commit,
-        allow_http_loopback=allow_http_loopback,
-    )
+
+    def check_budget() -> None:
+        if _remaining(deadline) is None:
+            raise _SearchBudgetExceeded
+
+    try:
+        names = list_repository_files(
+            base,
+            repo,
+            token=token,
+            at=commit,
+            before_page=check_budget,
+            allow_http_loopback=allow_http_loopback,
+        )
+    except _SearchBudgetExceeded:
+        # The listing stopped between pages; no partial name list is trusted.
+        return _outcome([], 0, 0, 0, True)
     selected = _select(names, path_glob)
     eligible = len(selected)
     file_capped = eligible > max_files
@@ -673,7 +685,6 @@ def _scan_files(
                 # already found and let the caller see the incomplete result.
                 byte_capped = True
                 break
-            scanned += 1
             try:
                 matched = _match_rows(
                     repo,
@@ -685,9 +696,11 @@ def _scan_files(
                     remaining=_remaining(deadline),
                 )
             except _SearchBudgetExceeded:
+                # The file was read but not searched; it is not counted.
                 return _outcome(
                     rows, scanned, eligible, bytes_used, True, file_capped, byte_capped
                 )
+            scanned += 1
             rows.extend(matched)
             if len(rows) >= SEARCH_LIMIT_MAX:
                 # The hard row cap stopped before any remaining eligible file.
@@ -772,7 +785,6 @@ def _scan_archive(
             except UnicodeDecodeError:
                 # Binary content is out of scope for a text search.
                 continue
-            scanned += 1
             try:
                 matched = _match_rows(
                     repo,
@@ -784,9 +796,11 @@ def _scan_archive(
                     remaining=_remaining(deadline),
                 )
             except _SearchBudgetExceeded:
+                # The entry was read but not searched; it is not counted.
                 return _outcome(
                     rows, scanned, eligible, bytes_used, True, file_capped, byte_capped
                 )
+            scanned += 1
             rows.extend(matched)
     return _outcome(
         rows, scanned, eligible, bytes_used, False, file_capped, byte_capped
@@ -827,7 +841,9 @@ def _match_rows(
     remaining: float | None,
 ) -> list[RepoSearchRow]:
     if remaining is None:
-        return []
+        # The check before the read passed, but encoding or the match budget
+        # check happened after it: this file was not searched.
+        raise _SearchBudgetExceeded
     lines = _split_lines(text)
     timeout_s = min(regex_timeout_s, remaining)
     try:

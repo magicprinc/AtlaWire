@@ -618,6 +618,111 @@ def test_a_regex_cut_by_the_call_budget_keeps_earlier_hits(server, monkeypatch):
     assert result["truncated"] is True
 
 
+def test_match_rows_reports_an_expired_budget_instead_of_no_matches():
+    """An expired budget is not the same answer as "this file has no match"."""
+    with pytest.raises(repo_search._SearchBudgetExceeded):
+        repo_search._match_rows(
+            "PRJ/alpha",
+            "src/A.java",
+            "needle\n",
+            "needle",
+            ignore_case=True,
+            regex_timeout_s=1.0,
+            remaining=None,
+        )
+
+
+@pytest.mark.parametrize("fetch", ["files", "archive"])
+def test_a_file_the_budget_stopped_before_searching_is_not_counted(
+    server, monkeypatch, fetch
+):
+    """An unsearched file must not appear as scanned or as a complete result."""
+    _state, base = server
+    real_match = repo_search._match_rows
+    matched_paths = []
+
+    def stop_on_second(*args, **kwargs):
+        matched_paths.append(args[1])
+        if len(matched_paths) > 1:
+            raise repo_search._SearchBudgetExceeded
+        return real_match(*args, **kwargs)
+
+    monkeypatch.setattr(repo_search, "_match_rows", stop_on_second)
+
+    result = search_repositories(
+        base,
+        "needle",
+        token=TOKEN,
+        project="PRJ",
+        engine="bytes",
+        fetch=fetch,
+        timeout_s=60.0,
+        allow_http_loopback=True,
+    )
+
+    assert matched_paths[:2] == ["src/A.java", "src/B.java"]
+    assert [row["repo"] for row in result["rows"]] == ["PRJ/alpha"]
+    assert result["files_scanned"] == 1
+    assert result["status"] == "timeout"
+    assert result["truncated"] is True
+    assert result["complete"] is False
+
+
+def test_enumeration_time_is_inside_the_budget(server, monkeypatch):
+    """Time spent listing repositories cannot grant a fresh request budget."""
+    state, base = server
+    now = [0.0]
+
+    def slow_enumeration(*args, **kwargs):
+        now[0] = 5.0
+        return [("PRJ", "alpha"), ("PRJ", "beta")], None
+
+    monkeypatch.setattr(repo_search, "_monotonic", lambda: now[0])
+    monkeypatch.setattr(repo_search, "_repository_targets", slow_enumeration)
+
+    with pytest.raises(AtlaWireError, match="budget was exhausted"):
+        search_repositories(
+            base,
+            "needle",
+            token=TOKEN,
+            project="PRJ",
+            engine="bytes",
+            timeout_s=1.0,
+            allow_http_loopback=True,
+        )
+    assert state.calls == []
+
+
+def test_the_file_listing_requests_no_page_after_expiry(server, monkeypatch):
+    """A two-page listing stops before the next page when the budget is gone."""
+    state, base = server
+    now = [0.0]
+    pages: list[int] = []
+
+    def listing(*args, before_page=None, **kwargs):
+        for page in range(2):
+            before_page()
+            pages.append(page)
+            now[0] = 5.0
+        return ["src/A.java"]
+
+    monkeypatch.setattr(repo_search, "_monotonic", lambda: now[0])
+    monkeypatch.setattr(repo_search, "list_repository_files", listing)
+
+    with pytest.raises(AtlaWireError, match="budget was exhausted"):
+        search_repositories(
+            base,
+            "needle",
+            token=TOKEN,
+            project="PRJ",
+            engine="bytes",
+            timeout_s=1.0,
+            allow_http_loopback=True,
+        )
+    assert pages == [0]
+    assert [call for call in state.calls if call.endswith("/files")] == []
+
+
 @pytest.mark.parametrize("value", [float("nan"), float("inf"), float("-inf")])
 def test_a_non_finite_budget_is_refused(server, value):
     """A NaN or infinite timeout would disable the deadline, so it is refused."""
