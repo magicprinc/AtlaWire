@@ -9,12 +9,12 @@ triage and changes.
 
 | Input | Value |
 |---|---|
-| Wheel source | `56b8915`; Windows CPython 3.14.10, uv 0.13.10 |
-| Wheel file | `atlawire-0.9.13-py3-none-any.whl` |
-| Wheel SHA-256 | `424b705c2665876d47e87b60057fc2f67048857d03139e66e10c1d9fe33636eb` |
-| Exported runtime lock SHA-256 | `68d7c952ce144909585f5d0dab6f45fdafbd77e3f2347923bc404005b32303e1` |
-| Bound case sheet SHA-256 | `5ccab5158590f7d37261e272de3bdbbd1ba398f567f74d15ea4c1e64e2bfbcd2` |
-| Local preflight record SHA-256 | `8dc7a8bf4054c5ec8ba2e7557f698af9313868351c7dd43746a7b938dd035e19` |
+| Wheel source | `5c5cda0`; Windows CPython 3.14.10, uv 0.13.10 |
+| Wheel file | `atlawire-0.9.14-py3-none-any.whl` |
+| Wheel SHA-256 | `9544efea3aa75c68df10f6cd07450610a296bef8f89b515672a27d75599054cb` |
+| Exported runtime lock SHA-256 | `b6eff6b1e4cf0e58472e113f7211049cec0e6d9ae6473f3e916e0b3bc4567eff` |
+| Bound case sheet SHA-256 | `f35cb8a8a9561ce8da6b094746ca369117e9446d112fb595ed143a5d4b29c4ed` |
+| Local preflight record SHA-256 | `ea8f93353094acd0468c59437ac56494df48bd45bb9015fa0b56c6ec264865c0` |
 | Installed launchers | `installed/Scripts/atlawire.exe` and `installed/Scripts/python.exe` relative to the candidate directory |
 | Deployment observations | Jira Server 8.22.2; Bitbucket Server 5.10.0; Confluence deployment version unobserved; 6.6.0 is a reference only |
 
@@ -225,15 +225,15 @@ Detailed per-check logs are local under `checks/test-results/` for this run;
 they name an internal fixture, so they are not committed. This section is the
 sanitized tracked summary.
 
-- Source suite: 1403 passed and two POSIX permission skips (442.50 s) on
-  CPython 3.14.10 with the installed 0.9.13 metadata visible. The skips are the
-  documented POSIX credential-permission cases; no Windows ACL verdict. This
-  rerun followed the harness-only fix; the wheel hash is unchanged.
-- Focused attachment/harness suite: 75 passed. It covers direct success, the
+- Source suite: 1408 passed and two POSIX permission skips (510.01 s) on
+  CPython 3.14.10 with the installed 0.9.14 metadata visible. The skips are the
+  documented POSIX credential-permission cases; no Windows ACL verdict.
+- Focused attachment/harness suite: 80 passed. It covers direct success, the
   fallback, identity through metadata `self` including the deployment-context
-  mismatch, ten unsafe names, interruption, collision, the no-retry metadata
-  ceiling, CLI/Python parity, mandatory `fallback_wire`, installed-bytecode
-  binding, actual-wire comparison and a non-root saved context.
+  mismatch, ten unsafe names, a raw control in the URL, interruption,
+  collision, the no-retry metadata ceiling, CLI/Python parity, mandatory
+  `fallback_wire`, installed-bytecode binding, receipt and file digests,
+  prepared-request comparison and a non-root saved context.
 - Installed wheel: 32 packaged files byte-identical to committed source, 10
   hash-locked runtime dependencies and `uv pip check` clean. Both launchers and
   the Python SDK ran from an external directory. The 17-request loopback smoke
@@ -242,7 +242,7 @@ sanitized tracked summary.
 - BBK/AtlaWire parity: both actual pinned launchers matched exact ordered
   JQL/CQL identities; the worst case was 2/10 and 20/10 requests, including
   BBK's Basic-auth fallback.
-- Live fix replay on 0.9.13: CLI and Python downloaded 603,507 identical bytes
+- Live fix replay on 0.9.14: CLI and Python downloaded 603,507 identical bytes
   with the independently recorded SHA-256; an instrumented Python run observed
   exactly three GETs (content 404, metadata, advertised file). No write and no
   redirect. The earlier 0.9.12 attempt failed because Jira metadata omits `id`;
