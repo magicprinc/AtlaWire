@@ -151,6 +151,63 @@ def test_semantic_runner_reads_both_cql_shapes() -> None:
     assert _SEMANTIC._cql_rows(CQL_ENVELOPE) == CQL_ROWS[:1]
 
 
+SEARCH_ROWS = [
+    {"project": "DEMO", "repository": "widgets", "file": "src/A.java"},
+    {"project": "DEMO", "repository": "widgets", "file": "src/B.java"},
+]
+
+
+def test_parity_accepts_the_same_search_set_in_another_order() -> None:
+    """Relevance order is not part of the indexed-search contract."""
+    _PARITY.check_search_parity(
+        _raw(SEARCH_ROWS),
+        _raw(list(reversed(SEARCH_ROWS))),
+        "DEMO/widgets",
+        "src/A.java",
+    )
+
+
+def test_parity_rejects_a_missing_search_hit() -> None:
+    """A permutation passes, but the expected file must reach both tools."""
+    with pytest.raises(_PARITY.ParityError) as raised:
+        _PARITY.check_search_parity(
+            _raw(SEARCH_ROWS[:1]),
+            _raw(SEARCH_ROWS),
+            "DEMO/widgets",
+            "src/A.java",
+        )
+    assert raised.value.category == "parity_mismatch"
+
+
+def test_parity_launchers_can_name_the_verified_interpreters(monkeypatch) -> None:
+    """A live receipt must be able to pin the wheel environment explicitly."""
+    monkeypatch.setenv("ATLAWIRE_LIVE_PYTHON", "C:/wheels/python.exe")
+    monkeypatch.setenv("ATLAWIRE_PARITY_BBK_PYTHON", "C:/bbk/python.exe")
+
+    assert _PARITY.launcher("atlawire") == (
+        "C:/wheels/python.exe",
+        "-P",
+        "-B",
+        "-m",
+        "atlawire",
+    )
+    assert _PARITY.launcher("bbk")[0] == "C:/bbk/python.exe"
+
+
+def test_parity_children_cannot_load_a_user_site_package(monkeypatch) -> None:
+    """-P covers the script path; the user site must also be disabled."""
+    monkeypatch.delenv("ATLAWIRE_LIVE_PYTHON", raising=False)
+    monkeypatch.delenv("ATLAWIRE_PARITY_BBK_PYTHON", raising=False)
+
+    assert _PARITY.launcher("atlawire")[0] == sys.executable
+    assert (
+        _PARITY.child_environment({"SystemRoot": "C:/Windows"}, tool="atlawire")[
+            "PYTHONNOUSERSITE"
+        ]
+        == "1"
+    )
+
+
 GREP_HEADER = b"# 1 hit(s), engine=archive, scanned=1, partial=False"
 GREP_ATLAWIRE = {
     "hits": [{"file": "src/Main.java", "line": 7}],

@@ -28,10 +28,10 @@ Each tool reads the saved BBK credential store locally (``BBK_CREDENTIALS`` or
 accepts no token argument, and prints no child output. Product URL and token
 overrides are removed from the child environment, so both tools resolve the same
 saved pair. Only stable identifiers are compared: summaries, prose, statuses,
-highlights, URLs, and other volatile fields are ignored. The first three
-workflows compare ordered lists element by element. Author comments and grep
-compare sets, because live changes and BBK's archive/fanout versus AtlaWire's
-fanout engine can change order.
+highlights, URLs, and other volatile fields are ignored. JQL and CQL compare
+ordered lists element by element because their order is contractual. Indexed
+search, author comments and grep compare identity sets, because relevance and
+BBK's archive/fanout versus AtlaWire's fanout engine can change order.
 
 Live data changes and server caps can make two sequential calls disagree even
 when both tools are correct. These five workflows are a smoke-level replacement
@@ -41,7 +41,9 @@ permissions, version differences, writes, or repository-wide grep.
 The BBK child is ``python -P -B -m bbk`` with ``PYTHONPATH`` set to the BBK
 package root. That root defaults to ``D:/zcache/bbk`` and can be overridden with
 ``ATLAWIRE_PARITY_BBK_ROOT``; the Windows ``bbk.cmd`` launcher would otherwise
-need a shell. The AtlaWire child is ``python -P -B -m atlawire``. Both use
+need a shell. The AtlaWire child is ``python -P -B -m atlawire``; set
+``ATLAWIRE_LIVE_PYTHON`` to the verified wheel's interpreter and
+``ATLAWIRE_PARITY_BBK_PYTHON`` for the BBK one. Both use
 ``shell=False``, stdin from ``DEVNULL``, a fixed 60-second timeout, and a strict
 allowlist: ``jql``, ``cql``, the fixed read-only ``search`` POST, ``comments``
 (BBK) or ``jira-author-comments`` (AtlaWire), and one-file ``grep`` (BBK) or
@@ -195,9 +197,31 @@ TIMEOUT_SECONDS = 60
 # or child-memory bound.
 MAX_OUTPUT_BYTES = 4 * 1024 * 1024
 
-BBK_PREFIX = (sys.executable, "-P", "-B", "-m", "bbk")
-ATLAWIRE_PREFIX = (sys.executable, "-P", "-B", "-m", "atlawire")
-_PREFIXES = {"bbk": BBK_PREFIX, "atlawire": ATLAWIRE_PREFIX}
+# The reviewed wheel's interpreter can be named explicitly instead of trusting
+# whatever interpreter happens to run this module. Both tools keep their own
+# variable so a checkout Python cannot silently stand in for the installed wheel.
+_LAUNCHER_ENV = {
+    "bbk": "ATLAWIRE_PARITY_BBK_PYTHON",
+    "atlawire": "ATLAWIRE_LIVE_PYTHON",
+}
+
+
+def launcher(tool: str, environ: Mapping[str, str] | None = None) -> tuple[str, ...]:
+    """Return the exact child command prefix for one tool.
+
+    ``ATLAWIRE_LIVE_PYTHON`` / ``ATLAWIRE_PARITY_BBK_PYTHON`` override the
+    interpreter, so a receipt can name the verified wheel environment. Without an
+    override the current interpreter is used, which is only acceptable for an
+    offline preflight.
+    """
+    if tool not in _COMMAND_PREFIXES:
+        raise ParityError("invalid_plan")
+    base = os.environ if environ is None else environ
+    interpreter = base.get(_LAUNCHER_ENV[tool]) or sys.executable
+    return (interpreter, "-P", "-B", "-m", _COMMAND_PREFIXES[tool])
+
+
+_COMMAND_PREFIXES = {"bbk": "bbk", "atlawire": "atlawire"}
 
 # Exactly the read-only workflows compared here, per tool. The search command is
 # the one fixed read-only POST through the Bitbucket Search plugin. No write or
@@ -628,6 +652,9 @@ def child_environment(base: Mapping[str, str], *, tool: str) -> dict[str, str]:
     }
     environment["PYTHONIOENCODING"] = "utf-8"
     environment["PYTHONUTF8"] = "1"
+    # The child must not see a user-site or checkout package that shadows the
+    # verified wheel; ``-P`` covers the script path, this covers user site.
+    environment["PYTHONNOUSERSITE"] = "1"
     if tool == "bbk":
         environment["PYTHONPATH"] = bbk_root(base)
     return environment
@@ -649,7 +676,7 @@ def run_tool(
     applied after ``capture_output=True`` buffers the complete stream; it limits
     accepted output and does not bound capture memory.
     """
-    if tool not in _PREFIXES:
+    if tool not in _COMMAND_PREFIXES:
         raise ParityError("invalid_plan")
     plan = tuple(args)
     if _plan_error(tool, plan):
@@ -658,7 +685,7 @@ def run_tool(
     environment = child_environment(base, tool=tool)
     try:
         completed = runner(
-            [*_PREFIXES[tool], *plan],
+            [*launcher(tool, environment), *plan],
             env=environment,
             capture_output=True,
             timeout=timeout,
@@ -1048,14 +1075,21 @@ def check_search_parity(
     expected_path: str,
     limit: int = SEARCH_LIMIT,
 ) -> None:
-    """Compare ordered search triples and require the expected repository path."""
+    """Compare the identity set of indexed results for one known fixture.
+
+    The plugin ranks by relevance, and two correct tools may return the same
+    files in a different order. Order is therefore not the contract here: the
+    sets must be equal and the expected file must be present. A missing file
+    still fails; a permutation does not.
+    """
     project, _, repository = expected_repo.partition("/")
     expected = (project, repository, expected_path)
-    _compare(
-        list(_search_ids(bbk_raw, limit)),
-        list(_search_ids(atlawire_raw, limit)),
-        expected,
-    )
+    bbk_ids = list(_search_ids(bbk_raw, limit))
+    atlawire_ids = list(_search_ids(atlawire_raw, limit))
+    if expected not in bbk_ids or expected not in atlawire_ids:
+        raise ParityError("parity_mismatch")
+    if set(bbk_ids) != set(atlawire_ids):
+        raise ParityError("parity_mismatch")
 
 
 def _live_jql(

@@ -6,24 +6,35 @@ migration. The default offline test suite never runs these live checks.
 This runbook describes the existing nine-check runner. For local-release
 acceptance on the installed wheel, first complete the artifact and read-only
 preflight in the [delivery plan](../.development/atlawire-delivery/PLAN.md).
+A run that is not bound to that reviewed wheel and case list is a smoke check,
+not acceptance evidence.
 
 ## Run the nine-check gate
 
 Run [checks/live_read_only.py](../checks/live_read_only.py) from the repository root
-using the approved CPython 3.14 or later installation. Supply the same three product URL/token
-pairs used by the [quickstart](AGENT-QUICKSTART.md), plus the fixture variables below.
+using the approved CPython 3.14 or later installation. Supply the three product
+URL/token pairs used by the [quickstart](AGENT-QUICKSTART.md), or use the saved
+profile described below, plus the fixture variables further down.
 Inject credentials locally, not in command arguments or reports. Prefer tokens scoped
 to the fixture project, space, and repository. Never test writes on real servers.
 
 ```shell
 python -P -B checks/live_read_only.py --live
+python -P -B checks/live_read_only.py --live --saved
 ```
 
-The runner refuses to start without `--live` and valid settings for all three products.
-It uses at most nine CLI processes and 27 HTTP requests; `--timeout SECONDS` bounds
-each process (5–300 seconds; default 30). Each child sees only its own product's
-credentials and an allowlist of ordinary OS variables. The runner emits fixed labels
-and categories, never captured output, settings, queries, IDs, or exception text.
+The runner refuses to start without `--live`. Without `--saved` it also requires a
+valid URL/token pair for all three products. With `--saved` it requires no product
+pair at all: each child resolves its own product through the existing provider,
+which reads `BBK_CREDENTIALS` (absolute) or the per-user BBK file, and the runner
+forwards only that override plus an allowlist of ordinary OS variables. The saved
+token is never copied into the parent's argv, stdout or stderr.
+
+Either mode uses at most nine CLI processes and 27 HTTP requests; `--timeout
+SECONDS` bounds each process (5–300 seconds; default 30). The request ceiling is a
+property of the fixed case list, not of this sentence: verify it for the reviewed
+cases you actually run. The runner emits fixed labels and categories, never
+captured output, settings, queries, IDs, or exception text.
 
 | Check | Expected evidence |
 | --- | --- |
@@ -36,6 +47,10 @@ and categories, never captured output, settings, queries, IDs, or exception text
 | `bitbucket.pull_request` | Expected PR ID, title, and state are readable |
 | `bitbucket.pull_request_files` | Expected changed path is present |
 | `bitbucket.java_file` | Exact bytes at the pinned commit match the independent SHA-256 |
+
+Both modes require the same fixtures. In saved mode the child reads its own
+profile; nothing needs to be exported for the three products except
+`BBK_CREDENTIALS` when the store is not the default path.
 
 | Fixture environment variable | Value |
 | --- | --- |
