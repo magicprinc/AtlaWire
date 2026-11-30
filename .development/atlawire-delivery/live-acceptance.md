@@ -132,11 +132,18 @@ discards a partial success line on timeout, emits one `blocked` row when the
 child exits 2 or cannot start, and treats an exit without a receipt as an
 `error` with a nonzero status. A missing receipt is never a pass.
 
-`checks/run_acceptance.py --bundle $bundle` runs every bound row once through
-these same commands, so a batch row cannot use a different deadline or skip the
-supervisor. The approval file is input there; `--approval-label "<label>"` is
-the only way it writes one, and the label is stored verbatim and must not claim
-an independent review that did not happen.
+`checks/run_acceptance.py` runs every bound row once through those same
+commands. Start it from the checkout so the script finds the frozen runner and
+supervisor next to itself:
+
+```powershell
+& $python -I -S -B <checkout>/checks/run_acceptance.py --bundle $bundle
+```
+
+A batch row therefore cannot use a different deadline or skip the supervisor.
+The approval file is input there; `--approval-label "<label>"` is the only way
+it writes one, and the label is stored verbatim and must not claim an
+independent review that did not happen.
 
 `-S` prevents site initialization until the runner has verified the installed
 runtime fingerprint. It projects only selected fields, fails a row whose
