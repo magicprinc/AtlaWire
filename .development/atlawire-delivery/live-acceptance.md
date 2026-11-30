@@ -257,6 +257,11 @@ sanitized tracked summary.
 - Agent workflows: **30/30** documented CLI/Python tasks passed, including
   whoami, issue and page reads, CQL, spaces, projects/repos, file, blame,
   commits, PR files/diff, indexed search and pinned grep.
+- Local agent deployment: the 0.9.14 wheel replaced editable 0.9.10 in
+  `C:/Z/py/.venv`, whose `Scripts` directory is on PATH. `atlawire --version`
+  reports 0.9.14; `whoami` passed for all three products and a known JQL
+  returned the expected row from an external directory. Dependencies were
+  unchanged; rollback is in [LOCAL-DEPLOY.md](LOCAL-DEPLOY.md).
 - Ruff, Pyright, offline lock freshness, six generated-surface checks and the
   static registry audit passed. No hosted GitHub Actions run was observed; the
   3.14 job's own script was executed locally against the offline cache.
