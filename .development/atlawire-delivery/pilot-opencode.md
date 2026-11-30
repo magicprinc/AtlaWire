@@ -1,11 +1,12 @@
 # OpenCode guide-only pilot
 
-Scope: one OpenCode agent session with the installed 0.9.18 wheel on PATH and
-the saved read-only profile, given only [AGENT-QUICKSTART](../../docs/AGENT-QUICKSTART.md)
-and its linked research-coverage note. No source, tests or delivery notes were
-readable by the pilot, no credentials were inspected, and every call was
-read-only. Fixture identities (issue keys, page and PR ids, repository names)
-stay out of this file.
+Scope: three OpenCode agent sessions with the installed 0.9.18 wheel on PATH and
+the saved read-only profile, each given only
+[AGENT-QUICKSTART](../../docs/AGENT-QUICKSTART.md) and its linked
+research-coverage note. Each round used a fresh context. No source, tests or
+delivery notes were readable by a pilot, no credentials were inspected, and every
+call was read-only. Fixture identities (issue keys, page and PR ids, repository
+names) stay out of this file.
 
 ## Round 1 — scoped reconnaissance (5 tasks, 15 calls)
 
@@ -75,9 +76,54 @@ one `Error:` line).
 Verified after the edits: the documented Python example ran against the saved
 profile and printed `AD-6681 6` (key and status id) without exposing the token.
 
+## Round 3 — option variants and the Python path (21 tasks, 45 CLI + 19 library calls)
+
+Result: **14/21 PASS, 6 PARTIAL, 1 BLOCKED**. Every PARTIAL/BLOCKED was a guide
+defect except one unrun variant; the tool itself behaved as documented on the
+Python path, binary receipt, error shapes and interpreter hygiene.
+
+Verified: `--catalog` (92 commands) versus `operations` (317); JQL JSON/TSV/
+`--fields`; `issue` JSON/`--markdown`/`--wiki`/`--expand`; comment page with and
+without `--json`; `mine`/`spaces` bare arrays; `read` success, malformed params
+and missing path arguments; page JSON/`--storage`/`--markdown`; attachment
+metadata; CQL `--limit`; PR state/order; pinned file and grep; federated `find`;
+Python `read_operation` for all three products, `read_binary` with a byte and
+SHA-256 receipt, `list_operations` and `describe_operation`; usage and read
+failures; and `-I -B` hygiene from an unrelated directory with a bogus
+`PYTHONPATH`.
+
+## Documentation gaps found in round 3 and fixed
+
+1. The guide called the comments variant a "TSV form" and inverted the note rule.
+   The command is JSON-only; the envelope plus `# showing N of M comment(s)` goes
+   to stderr unless `--json` is given. Corrected.
+2. `--start` was described as applying to "Confluence paged commands". Only
+   `page-attachments`, `page-comments` and `page-labels` accept it; `jql`, `mine`,
+   `cql`, `spaces` and `children` do not. Corrected with the continuation rule.
+3. `jql`'s truncation note appears in both JSON and TSV; the guide attributed it
+   to `--json` only. Corrected.
+4. `issue --markdown` was never shown. Documented with its heading/metadata shape.
+5. A usage error prints Click's multi-line usage block ending in one `Error:` line,
+   not a single line. Error-shape bullet corrected.
+6. `read` accepts an empty `--query '{}'`/`--params '{}'` when the operation
+   declares no such field; unknown names and wrong types still fail. Documented.
+7. `page --markdown` adds a title heading even when the body repeats it, and macro
+   bodies render from stored text (a warning panel becomes a blockquote).
+   Documented.
+8. The guide's `--at main` example fails on an instance whose default branch is not
+   `main`. Examples now use `<full-commit-sha>` in both this guide and
+   [AGENT-SKILL.md](../../docs/AGENT-SKILL.md).
+9. `atlawire operations` prints ~340 KB on one line. Flagged as redirect-only.
+
+A pilot claim that an unknown operation id and malformed `--params` share one
+message was checked and rejected: the CLI prints `Unknown operation ID.` versus
+`Expected a JSON object without duplicate keys.` The server's echoed `expand`
+field listing available expansions is server behaviour, not a guide defect.
+
 ## Limits of this pilot
 
-One agent, one session, one Windows host, one saved read-only profile; 25 tasks
-in total across both rounds is below the 20–30 per-host sampling the delivery
-plan asks for, and Python coverage is one call. No rollback, DSH or Command Code
-pilot was run here.
+One agent, one session, one Windows host, one saved read-only profile. Across the
+three rounds the pilot covered 46 distinct checks (5 + 20 + 21), which meets the
+20–30 per-host sampling target, but only three library read calls and one binary
+call exercise the Python path. No rollback, DSH or Command Code pilot was run
+here.

@@ -52,17 +52,23 @@ Output and failure shape:
   cannot be combined with `--markdown`/`--storage`. `convert-body --expand` is
   optional.
 - **`--limit`, `--start`, `--max-pages`.** `--limit` caps rows where the command
-  declares it (for `issue-comments` it is the per-page `maxResults`); `--start`
-  selects a page on Confluence paged commands; `--max-pages` bounds the page walk.
+  declares it (for `issue-comments` it is the per-page `maxResults`); `--start` is
+  accepted only by `page-attachments`, `page-comments` and `page-labels`, and
+  selects that page's zero-based slice; `--max-pages` bounds the page walk. `jql`,
+  `mine`, `cql`, `spaces` and `children` have no `--start`: raise `--limit` or use
+  the continuation/`next` value the envelope reports, and never follow it as a URL.
   `jql` and `mine` default to 50 rows, `prs`/`my-prs`/`tags`/`cql` to 25,
   `commits` to 15, `children`/`spaces` to 100, page attachments/comments/labels
-  to 50/25/200, and `grep-repo` to 200 hits. A capped `jql --json` also prints one
-  `# showing N of M issue(s); the search is truncated.` note on stderr, so a
-  caller that keeps only stdout still gets `truncated: true` in the envelope.
+  to 50/25/200, and `grep-repo` to 200 hits. A capped `jql` prints one
+  `# showing N of M issue(s); the search is truncated.` note on stderr in both
+  the JSON and the TSV form, and the JSON envelope also carries `truncated: true`.
 - **`issue --json`.** Unlike the short row projections, `issue` prints the server
   issue envelope (`expand`, `id`, `self`, `fields`, `renderedFields`) unchanged;
-  `--expand` replaces the default `renderedFields` expansion. `atlawire --version`
-  prints the installed version and needs no credentials or network.
+  `--expand` replaces the default `renderedFields` expansion. `issue --markdown`
+  prints a short Markdown brief instead (heading `# KEY: summary`, a metadata
+  line, then the description and comments), and `--wiki` renders Jira wiki markup
+  as Markdown and implies `--markdown`. `atlawire --version` prints the installed
+  version and needs no credentials or network.
 - **Completeness metadata.** When a cap can hide rows, the JSON says so:
   `truncated`/`complete` (and `total` when the server reports it) in `issue-comments`,
   `space-content`, `scan-extension`, `grep-repo`, and the Jira search / Confluence
@@ -77,9 +83,14 @@ Output and failure shape:
   that fails the command's identity check, such as `page` given an id that is not
   a page).
 - **Errors.** Expected failures never print a traceback and never include the bearer
-  token. Legacy commands print one `Error: …` line on stderr; `read`/`read-operation`
-  print one JSON envelope and may include a bounded server `body` for an arrived HTTP
-  response. `whoami` prints the complete JSON and exits `1` when any product is not `ok`.
+  token. A usage error prints Click's usage block (several lines ending with one
+  `Error: …` line) and exits `2`; a runtime read failure from a legacy command
+  prints one `Error: …` line on stderr and exits `1`; `read`/`read-operation` print
+  one JSON envelope and may include a bounded server `body` for an arrived HTTP
+  response. An empty `--query '{}'` or `--params '{}'` is accepted when the
+  operation declares no such field; an unknown field name or a wrong type is
+  refused before the request. `whoami` prints the complete JSON and exits `1` when
+  any product is not `ok`.
 
 ## Short aliases and new commands
 
@@ -323,7 +334,7 @@ JSON; it cannot accept a URL, method, body, header, or arbitrary query
 parameter.
 
 ```shell
-atlawire operations
+atlawire operations # the whole registry; redirect it, it is ~340 KB on one line
 atlawire read-operation jira.project.get \
   --params '{"projectIdOrKey":"DEMO"}' --token-from-env
 atlawire read-operation \
@@ -332,7 +343,7 @@ atlawire read-operation \
 atlawire read-operation \
   bitbucket.repository.compare-commits \
   --params '{"projectKey":"DEMO","repositorySlug":"widgets"}' \
-  --query '{"from":"main","to":"release"}' --token-from-env
+  --query '{"from":"<from-sha>","to":"<to-sha>"}' --token-from-env
 ```
 
 The product is taken from the catalog, so only that product's matched URL/token
@@ -426,10 +437,10 @@ completeness. `--fields` and/or `--expand` switch `jql` to one raw search envelo
 with those values sent verbatim. `issue --expand` replaces the default
 `renderedFields` expansion. `issue-comments` reads up to 50 comments per page and
 defaults to 100 pages; `--limit` becomes the per-page `maxResults`. A thread cut
-by that limit reports `{rows, truncated, total}`; `--json` always prints that
-object and adds no stderr note, while the TSV form prints the same envelope plus
-one `# showing N of M comment(s)` line on stderr. A pagination error or page cap
-exits nonzero and prints no partial thread.
+by that limit always reports `{rows, truncated, total}` and adds one
+`# showing N of M comment(s); the thread is truncated.` note on stderr unless
+`--json` is given; `--json` keeps the envelope and prints no note. A pagination
+error or page cap exits nonzero and prints no partial thread.
 
 `issue-remote-links` prints the issue's remote links as one JSON array. A pasted
 browse URL supplies only the key; the configured Jira instance remains the only
@@ -519,11 +530,12 @@ unencodable text. Without either flag, `page` still prints JSON.
 
 `page --markdown` renders the fetched storage XHTML locally into one Markdown
 document: the title becomes a heading, headings, lists, links, tables and code
-blocks are converted, and inline HTML is reduced to text. It performs no I/O, no
-macro expansion and no server call beyond the single page read. A storage body
-above 1,000,000 characters is emitted as a labelled literal block instead of a
-partial conversion, so an over-cap page is visibly unrendered rather than
-silently truncated.
+blocks are converted, and inline HTML is reduced to text. It performs no I/O and
+no server call beyond the single page read. Macro bodies render from their stored
+text, so a warning panel becomes a blockquote, and a page whose body repeats its
+own H1 shows two headings. A storage body above 1,000,000 characters is emitted
+as a labelled literal block instead of a partial conversion, so an over-cap page
+is visibly unrendered rather than silently truncated.
 
 `page-attachments`, `page-comments`, and `page-labels` print one raw JSON page
 each, including metadata, pagination fields, and `_links`. `--start` defaults to
@@ -580,7 +592,7 @@ is `NEWEST`/`OLDEST`. `repos PROJECT` needs the uppercase project key, while
 atlawire search 'WidgetService' \
   --repo DEMO/widgets --limit 10 --json --token-from-env
 atlawire grep-repo DEMO/widgets 'WidgetService' \
-  --at main --glob '*.java' --limit 50 --json --token-from-env
+  --at <full-commit-sha> --glob '*.java' --limit 50 --json --token-from-env
 atlawire grep-repo DEMO/widgets --path src \
   --json --token-from-env
 atlawire pr DEMO/widgets 7 show --token-from-env
@@ -601,9 +613,9 @@ atlawire tags DEMO/widgets --filter release \
 atlawire tag DEMO/widgets release/next \
   --token-from-env
 atlawire last-modified DEMO/widgets \
-  --at main --token-from-env
+  --at <full-commit-sha> --token-from-env
 atlawire last-modified DEMO/widgets \
-  src/main/java/demo/WidgetService.java --at main --token-from-env
+  src/main/java/demo/WidgetService.java --at <full-commit-sha> --token-from-env
 atlawire scan-extension --ext .py \
   --workers 4 --max-pages 50 --json --token-from-env
 atlawire attachment-get DEMO/widgets 42 \
