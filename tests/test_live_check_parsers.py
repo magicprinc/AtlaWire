@@ -190,6 +190,18 @@ def test_installed_fingerprint_changes_with_a_dependency(tmp_path):
     assert _FROZEN.installed_fingerprint(tmp_path) != fingerprint
 
 
+def test_installed_fingerprint_ignores_caches_created_by_import(tmp_path):
+    """Running the product legitimately adds bytecode; it is derived, not drift."""
+    dependency = tmp_path / "dependency.py"
+    dependency.write_bytes(b"version = 1")
+    fingerprint = _FROZEN.installed_fingerprint(tmp_path)
+    cache = tmp_path / "__pycache__"
+    cache.mkdir()
+    (cache / "dependency.cpython-314.pyc").write_bytes(b"compiled")
+
+    assert _FROZEN.installed_fingerprint(tmp_path) == fingerprint
+
+
 def test_unexpected_nested_values_in_successful_payload_are_not_reported():
     case = {"expected": {"keys": ["DEMO-1"], "startAt": 0}}
     malformed = {"issues": [{"key": {"unexpected": "private-sentinel"}}], "startAt": 0}

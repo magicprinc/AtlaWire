@@ -10,6 +10,19 @@ installation is from this checkout or from a wheel built here. The entries below
 the read-only surface: the initial command batch, the agent-facing batch (commits
 `2960a43..a4efee1`), and everything added up to `v0.9.1`.
 
+## [0.9.12] - 2026-11-30
+
+### Fixed
+
+- `jira.attachment.content` downloads attachments from Jira Server 8.22, which
+  answers the versioned content route with HTTP 404 for attachments the caller
+  can read. Only after that status, the named operation reads the attachment
+  metadata once and downloads the same-origin `/secure/attachment/` file it
+  advertises. The origin, deployment context, attachment ID and filename are
+  re-validated; 401/403, redirects and transport failures never fall back, and
+  the fallback makes at most three requests. Every other operation keeps its
+  single registered route.
+
 ## [0.9.11] - 2026-11-30
 
 ### Added

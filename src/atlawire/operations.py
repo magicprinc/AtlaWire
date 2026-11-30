@@ -54,6 +54,9 @@ from atlawire.http import (
     normalize_base_url,
 )
 from atlawire.sdk import ADMIN_REFUSED_MESSAGE
+from atlawire.sdk import (
+    download_jira_attachment_content as sdk_download_jira_attachment,
+)
 from atlawire.sdk import download_to_file as sdk_download_to_file
 from atlawire.sdk import request_json_with_status as sdk_request_json_with_status
 
@@ -460,7 +463,9 @@ _OPERATIONS: dict[str, _Operation] = {
             product="jira",
             path="/rest/api/2/attachment/{id}/content",
             description=(
-                "Download one Jira attachment's content to an explicit destination."
+                "Download one Jira attachment's content to an explicit destination. "
+                "If the versioned content route answers 404, one metadata read may "
+                "locate the same-origin file the server advertises."
             ),
             documented_version=_JIRA_VERSION,
             kind="binary",
@@ -2457,6 +2462,13 @@ def read_binary(
     server returns, so dropping them would publish a different file than the
     caller asked for while still reporting success.
 
+    ``jira.attachment.content`` adds one compatibility step: when the versioned
+    content route answers 404, the SDK reads that attachment's metadata once and
+    may download the same-origin ``/secure/attachment/`` file it advertises. The
+    advertised origin, deployment context, attachment ID and filename are
+    re-validated, and the fallback makes at most three requests in total. Every
+    other operation keeps the single registered route.
+
     The destination must not exist. Nothing is published on failure, and the
     returned receipt describes the complete file that was written.
     """
@@ -2475,16 +2487,29 @@ def read_binary(
             product=operation.product,
             operation=operation.id,
         )
-    content_type, written, digest = sdk_download_to_file(
-        operation.product,
-        base,
-        path,
-        token=token,
-        destination=destination,
-        params=params or None,
-        max_bytes=max_bytes,
-        allow_http_loopback=allow_http_loopback,
-    )
+    if operation.id == "jira.attachment.content":
+        # Jira Server 8.22 may answer the versioned content route with 404 while
+        # its metadata advertises a same-origin /secure/attachment file. The SDK
+        # keeps that compatibility path scoped to this one named operation.
+        content_type, written, digest = sdk_download_jira_attachment(
+            base,
+            str(arguments["id"]),
+            token=token,
+            destination=destination,
+            max_bytes=max_bytes,
+            allow_http_loopback=allow_http_loopback,
+        )
+    else:
+        content_type, written, digest = sdk_download_to_file(
+            operation.product,
+            base,
+            path,
+            token=token,
+            destination=destination,
+            params=params or None,
+            max_bytes=max_bytes,
+            allow_http_loopback=allow_http_loopback,
+        )
     return {
         "path": destination,
         "bytes": written,

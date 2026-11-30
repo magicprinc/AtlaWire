@@ -75,16 +75,26 @@ def _load_approval(bundle, case_id, approval_path, approval_sha256):
 
 
 def installed_fingerprint(site_packages):
-    """Bind every installed file, including bytecode and distribution metadata."""
+    """Bind installed sources and metadata, excluding derived bytecode caches.
+
+    Importing the wheel legitimately creates ``__pycache__`` entries, so a
+    manifest that included them would change merely by running the product.
+    Python validates a cache against its source, and every wheel source is also
+    compared byte-for-byte, so a changed dependency still fails the fingerprint.
+    """
     _require(site_packages.is_dir())
     digest = hashlib.sha256()
     for path in sorted(site_packages.rglob("*")):
         _require(not path.is_symlink() and not path.is_junction())
-        if path.is_file():
-            digest.update(path.relative_to(site_packages).as_posix().encode("utf-8"))
-            digest.update(b"\0")
-            with path.open("rb") as stream:
-                digest.update(hashlib.file_digest(stream, "sha256").digest())
+        if not path.is_file():
+            continue
+        relative = path.relative_to(site_packages)
+        if "__pycache__" in relative.parts or path.suffix == ".pyc":
+            continue
+        digest.update(relative.as_posix().encode("utf-8"))
+        digest.update(b"\0")
+        with path.open("rb") as stream:
+            digest.update(hashlib.file_digest(stream, "sha256").digest())
     return digest.hexdigest()
 
 
@@ -129,7 +139,13 @@ def _command(case, cli, python, bundle):
     )
     call = case["call"]
     binary = described["response"]["kind"] == "binary"
-    cap = 3 if case["interface"] == "cli" and method == "GET" and not binary else 1
+    compatibility = case["operation"] == "jira.attachment.content"
+    cap = (
+        3
+        if compatibility
+        or (case["interface"] == "cli" and method == "GET" and not binary)
+        else 1
+    )
     _require(case["request_cap"] == cap and 1 <= case["timeout_s"] <= 120)
     if case["interface"] == "cli":
         flags = call[3::2]
@@ -164,6 +180,22 @@ def _command(case, cli, python, bundle):
         query, body = options.get("query"), options.get("body")
         destination = options.get("destination")
     _require(case["wire"] == _wire(described, arguments, query, body))
+    if "fallback_wire" in case:
+        fallback = case["fallback_wire"]
+        attachment_id = arguments.get("id")
+        _require(
+            compatibility
+            and isinstance(attachment_id, str)
+            and isinstance(fallback, dict)
+            and set(fallback) == {"method", "path", "query", "body"}
+            and fallback["method"] == "GET"
+            and fallback["query"] == {}
+            and fallback["body"] is None
+            and isinstance(fallback["path"], str)
+            and fallback["path"].startswith(f"/secure/attachment/{attachment_id}/")
+            and "/"
+            not in fallback["path"][len(f"/secure/attachment/{attachment_id}/") :]
+        )
     if binary:
         _require(isinstance(destination, str))
         _require(Path(destination).resolve().parent == bundle / "outputs")

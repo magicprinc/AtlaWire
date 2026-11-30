@@ -735,7 +735,11 @@ CLI печатает её второй строкой, потому что те�
 - → квитанция `{"path", "bytes", "sha256", "content_type"}`; файл создаётся целиком или не
   создаётся вовсе.
 - Ошибки/лимиты: `destination` не должен существовать; `max_bytes` по умолчанию 32 MiB;
-  операция должна иметь `kind="binary"`.
+  операция должна иметь `kind="binary"`. Для `jira.attachment.content` при HTTP 404
+  от версионного маршрута контента выполняется один GET metadata и, если она даёт
+  same-origin путь `/secure/attachment/{id}/…`, один GET этого файла: origin, context
+  path, ID и имя файла перепроверяются, максимум три запроса. 401/403, redirect и
+  transport-ошибка fallback не запускают.
 
 ## SDK и транспорт (`src/atlawire/sdk.py`, `http.py`)
 

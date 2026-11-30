@@ -22,7 +22,7 @@ from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
 from pathlib import Path
 from typing import Literal, Self
-from urllib.parse import unquote
+from urllib.parse import SplitResult, unquote, urlsplit
 
 import requests
 
@@ -48,6 +48,7 @@ from atlawire.http import (
 __all__ = [
     "SdkRequestError",
     "client_for",
+    "download_jira_attachment_content",
     "download_to_file",
     "get_json",
     "get_json_with_status",
@@ -89,6 +90,18 @@ _ADMIN_SEGMENTS = frozenset(
 # end.
 ADMIN_REFUSED_MESSAGE = "Administrative REST paths are not supported."
 _PRODUCTS = frozenset({"jira", "confluence", "bitbucket"})
+
+# Jira Server 8.22 answers the versioned attachment-content route with 404 for
+# attachments the caller can read, while its own attachment metadata advertises
+# a same-origin /secure/attachment/ URL. That fallback exists only for the one
+# named operation below: the generic transport still accepts registry routes
+# only, and the advertised destination is re-derived rather than followed.
+_ATTACHMENT_ID = re.compile(r"[1-9][0-9]*")
+_ATTACHMENT_NAME_MAX = 255
+_ATTACHMENT_FALLBACK_MESSAGE = (
+    "The attachment content route was unavailable and the advertised download "
+    "location was refused."
+)
 
 
 def _supported_product(product: object) -> str | None:
@@ -551,18 +564,51 @@ def download_to_file(
     client = client_for(
         product, base_url, token, allow_http_loopback=allow_http_loopback
     )
+    try:
+        return _publish_binary(
+            client,
+            path,
+            token=token,
+            max_bytes=max_bytes,
+            target=target,
+            params=_checked_params(params, product=product),
+        )
+    finally:
+        client.close()
+
+
+def _publish_binary(
+    client: ApiClient,
+    path: str,
+    *,
+    token: str,
+    max_bytes: int,
+    target: Path,
+    params: dict[str, str | int] | None = None,
+) -> tuple[str | None, int, str]:
+    """Stage, validate and atomically publish one complete binary body.
+
+    The shared download path and the Jira attachment compatibility fallback use
+    this only after their own route checks, so publication rules cannot drift
+    between them.
+    """
     temporary: Path | None = None
     try:
         temporary = _create_staging_file(target)
         response = _send_binary(
             client,
             path,
-            _checked_params(params, product=product),
-            product=product,
+            params or {},
+            product=client.product,
         )
         try:
             written, digest = _write_binary_body(
-                response, temporary, path, max_bytes, product=product, token=token
+                response,
+                temporary,
+                path,
+                max_bytes,
+                product=client.product,
+                token=token,
             )
         finally:
             response.close()
@@ -575,7 +621,6 @@ def download_to_file(
         )
         raise
     finally:
-        client.close()
         if temporary is not None:
             discard_temporary_file(temporary)
 
@@ -587,6 +632,205 @@ def _create_staging_file(target: Path) -> Path:
         return create_temporary_file(target)
     except OSError:
         raise AtlaWireError(_LOCAL_WRITE_MESSAGE) from None
+
+
+def download_jira_attachment_content(
+    base_url: str,
+    attachment_id: str,
+    *,
+    token: str,
+    destination: str | Path,
+    max_bytes: int = _BINARY_LIMIT,
+    allow_http_loopback: bool = False,
+) -> tuple[str | None, int, str]:
+    """Download one Jira attachment, including a Server 8.22 compatibility path.
+
+    Jira Server 8.22 answers the versioned
+    ``/rest/api/2/attachment/{id}/content`` route with 404 for attachments the
+    caller can read. Only for that status this named operation reads the
+    attachment metadata once and, when it advertises a same-origin
+    ``/secure/attachment/{id}/...`` file, downloads that path under the same
+    publication and integrity rules. A 401, 403, redirect or transport failure
+    is not retried through the fallback, and the advertised URL is re-derived
+    rather than followed as given. A fallback download makes at most three
+    requests; a direct success still makes one.
+    """
+    if (
+        not isinstance(attachment_id, str)
+        or _ATTACHMENT_ID.fullmatch(attachment_id) is None
+    ):
+        raise AtlaWireError(
+            "Expected a positive decimal Jira attachment ID.",
+            category="validation",
+            product="jira",
+        )
+    content_path = f"/rest/api/2/attachment/{attachment_id}/content"
+    try:
+        return download_to_file(
+            "jira",
+            base_url,
+            content_path,
+            token=token,
+            destination=destination,
+            max_bytes=max_bytes,
+            allow_http_loopback=allow_http_loopback,
+        )
+    except SdkRequestError as exc:
+        if exc.status != 404:
+            raise
+    base = normalize_base_url(base_url, allow_http_loopback=allow_http_loopback)
+    target = Path(destination)
+    if target.exists():
+        raise AtlaWireError(
+            "The destination already exists.", category="validation", product="jira"
+        )
+    client = client_for("jira", base, token, allow_http_loopback=allow_http_loopback)
+    try:
+        relative = _advertised_attachment_path(client, base, attachment_id, token)
+        return _publish_binary(
+            client, relative, token=token, max_bytes=max_bytes, target=target
+        )
+    finally:
+        client.close()
+
+
+def _advertised_attachment_path(
+    client: ApiClient, base: str, attachment_id: str, token: str
+) -> str:
+    """Validate metadata and return the fallback path for the requested ID."""
+    metadata = _attachment_metadata(client, attachment_id, token=token)
+    if not _metadata_identity_matches(base, attachment_id, metadata):
+        raise _attachment_fallback_error()
+    size = metadata.get("size")
+    if not isinstance(size, int) or isinstance(size, bool) or size < 0:
+        raise _attachment_fallback_error()
+    return _same_origin_attachment_path(base, attachment_id, metadata.get("content"))
+
+
+def _metadata_identity_matches(
+    base: str, attachment_id: str, metadata: dict[str, object]
+) -> bool:
+    """Tie the metadata document to the requested attachment.
+
+    Jira 8.22 omits ``id`` from this document, so its same-origin ``self`` link
+    is the fallback identity signal. A present ``id`` must match; a wrong or
+    ill-typed ``id`` is never rescued by a correct ``self``.
+    """
+    if "id" in metadata:
+        identifier = metadata["id"]
+        return (
+            not isinstance(identifier, bool)
+            and isinstance(identifier, (int, str))
+            and str(identifier) == attachment_id
+        )
+    self_link = metadata.get("self")
+    if not isinstance(self_link, str) or not self_link or len(self_link) > _MAX_PATH:
+        return False
+    try:
+        target = urlsplit(self_link)
+        origin = urlsplit(base)
+    except ValueError:
+        return False
+    return _is_same_origin(target, origin) and target.path.rstrip("/").endswith(
+        f"/rest/api/2/attachment/{attachment_id}"
+    )
+
+
+def _attachment_metadata(
+    client: ApiClient, attachment_id: str, *, token: str
+) -> dict[str, object]:
+    """Read attachment metadata once, without the JSON reader's retries."""
+    path = f"/rest/api/2/attachment/{attachment_id}"
+    _require_declared_route("jira", "GET", path, allow_admin=False)
+    try:
+        response = _send(client, "GET", path, params={}, body=None)
+    except requests.RequestException:
+        raise _attachment_fallback_error() from None
+    try:
+        if response.status_code != 200:
+            raise _attachment_fallback_error()
+        try:
+            payload = read_encoded_limited(
+                response,
+                limit=_JSON_LIMIT,
+                message="The JSON response exceeds the byte limit.",
+            )
+        except requests.RequestException, AtlaWireError:
+            raise _attachment_fallback_error() from None
+    finally:
+        response.close()
+    try:
+        document = _strict_json(payload.decode("utf-8"))
+    except UnicodeDecodeError, ValueError, RecursionError:
+        raise _attachment_fallback_error() from None
+    if not isinstance(document, dict):
+        raise _attachment_fallback_error()
+    reject_credential_echo(document, tokens=(token,))
+    return document
+
+
+def _same_origin_attachment_path(
+    base: str, attachment_id: str, advertised: object
+) -> str:
+    """Return the base-origin ``/secure/attachment`` path metadata advertises."""
+    if not isinstance(advertised, str) or not advertised or len(advertised) > _MAX_PATH:
+        raise _attachment_fallback_error()
+    try:
+        target = urlsplit(advertised)
+        origin = urlsplit(base)
+    except ValueError:
+        raise _attachment_fallback_error() from None
+    if not _is_same_origin(target, origin):
+        raise _attachment_fallback_error()
+    prefix = f"{origin.path.rstrip('/')}/secure/attachment/{attachment_id}/"
+    if not target.path.startswith(prefix):
+        raise _attachment_fallback_error()
+    encoded_name = target.path[len(prefix) :]
+    if (
+        not encoded_name
+        or "/" in encoded_name
+        or len(encoded_name) > _ATTACHMENT_NAME_MAX
+    ):
+        raise _attachment_fallback_error()
+    name = _fully_unquoted(encoded_name)
+    if (
+        name in {"", ".", ".."}
+        or any(char in name for char in "/\\?#%")
+        or any(ord(char) < 0x20 or ord(char) == 0x7F for char in name)
+    ):
+        raise _attachment_fallback_error()
+    return f"/secure/attachment/{attachment_id}/{encoded_name}"
+
+
+def _is_same_origin(target: SplitResult, origin: SplitResult) -> bool:
+    """Compare scheme, host, effective port and credentials; refuse extras."""
+    try:
+        return (
+            target.scheme == origin.scheme
+            and (target.hostname or "").lower() == (origin.hostname or "").lower()
+            and _effective_port(target) == _effective_port(origin)
+            and target.username is None
+            and target.password is None
+            and not target.query
+            and not target.fragment
+        )
+    except ValueError:
+        return False
+
+
+def _effective_port(parts: SplitResult) -> int:
+    if parts.port is not None:
+        return parts.port
+    return 443 if parts.scheme == "https" else 80
+
+
+def _attachment_fallback_error() -> AtlaWireError:
+    return AtlaWireError(
+        _ATTACHMENT_FALLBACK_MESSAGE,
+        product="jira",
+        category="upstream",
+        method="GET",
+    )
 
 
 def _send_binary(
