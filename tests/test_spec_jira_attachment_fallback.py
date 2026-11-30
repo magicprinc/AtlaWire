@@ -275,7 +275,7 @@ def test_metadata_without_id_uses_the_same_origin_self_link(server, tmp_path):
 
 @pytest.mark.parametrize(
     "case",
-    ["absent", "foreign", "other-port", "wrong-id", "query"],
+    ["absent", "foreign", "other-port", "wrong-id", "wrong-context", "query"],
 )
 def test_metadata_without_a_usable_identity_is_refused(server, tmp_path, case):
     state, base = server
@@ -285,6 +285,7 @@ def test_metadata_without_a_usable_identity_is_refused(server, tmp_path, case):
         "foreign": "https://elsewhere.example/rest/api/2/attachment/1",
         "other-port": "http://127.0.0.1:1/rest/api/2/attachment/1",
         "wrong-id": f"{base}/rest/api/2/attachment/2",
+        "wrong-context": f"{base}/other/rest/api/2/attachment/1",
         "query": f"{base}{METADATA_PATH}?x=1",
     }[case]
     document = {
@@ -299,6 +300,27 @@ def test_metadata_without_a_usable_identity_is_refused(server, tmp_path, case):
         _download(base, tmp_path / "attachment.bin")
 
     assert state.paths == [CONTENT_PATH, METADATA_PATH]
+
+
+def test_a_self_link_must_match_the_deployment_context():
+    """Same origin is not enough: the link must use the saved context path."""
+    base = "https://jira.example.com/jira"
+
+    assert sdk._metadata_identity_matches(
+        base,
+        "7",
+        {"self": "https://jira.example.com/jira/rest/api/2/attachment/7"},
+    )
+    assert not sdk._metadata_identity_matches(
+        base,
+        "7",
+        {"self": "https://jira.example.com/other/rest/api/2/attachment/7"},
+    )
+    assert not sdk._metadata_identity_matches(
+        base,
+        "7",
+        {"self": "https://jira.example.com/rest/api/2/attachment/7"},
+    )
 
 
 def test_a_wrong_id_is_not_rescued_by_a_correct_self_link(server, tmp_path):

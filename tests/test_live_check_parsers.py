@@ -144,7 +144,7 @@ def test_a_failing_registered_cli_does_not_publish_the_upstream_excerpt(monkeypa
         None,
         None,
         {},
-    ) == (1, None)
+    ) == (1, None, None)
 
 
 def test_reviewed_wire_must_match_the_literal_registered_cli(tmp_path):
@@ -173,7 +173,11 @@ def test_reviewed_wire_must_match_the_literal_registered_cli(tmp_path):
         },
     }
     python = launcher.with_name("python.exe")
-    assert _FROZEN._command(case, launcher, python, tmp_path) == (case["call"], None)
+    assert _FROZEN._command(case, launcher, python, tmp_path) == (
+        case["call"],
+        None,
+        [case["wire"]],
+    )
     case["wire"]["body"]["jql"] = "key = DEMO-2"
 
     with pytest.raises(_FROZEN.PreflightError):
@@ -190,8 +194,8 @@ def test_installed_fingerprint_changes_with_a_dependency(tmp_path):
     assert _FROZEN.installed_fingerprint(tmp_path) != fingerprint
 
 
-def test_installed_fingerprint_ignores_caches_created_by_import(tmp_path):
-    """Running the product legitimately adds bytecode; it is derived, not drift."""
+def test_installed_fingerprint_includes_bytecode_a_child_can_load(tmp_path):
+    """``-B`` blocks writing, not loading; an unapproved cache is drift."""
     dependency = tmp_path / "dependency.py"
     dependency.write_bytes(b"version = 1")
     fingerprint = _FROZEN.installed_fingerprint(tmp_path)
@@ -199,7 +203,66 @@ def test_installed_fingerprint_ignores_caches_created_by_import(tmp_path):
     cache.mkdir()
     (cache / "dependency.cpython-314.pyc").write_bytes(b"compiled")
 
-    assert _FROZEN.installed_fingerprint(tmp_path) == fingerprint
+    assert _FROZEN.installed_fingerprint(tmp_path) != fingerprint
+
+
+def test_a_jira_fallback_case_needs_its_approved_wire(tmp_path):
+    launcher = tmp_path / "python.exe"
+    case = {
+        "operation": "jira.attachment.content",
+        "product": "jira",
+        "interface": "python",
+        "launcher": str(launcher),
+        "request_cap": 3,
+        "timeout_s": 60,
+        "call": {
+            "kwargs": {
+                "operation_id": "jira.attachment.content",
+                "arguments": {"id": "7"},
+                "destination": str(tmp_path / "outputs" / "a.bin"),
+                "max_bytes": 1024,
+            }
+        },
+        "wire": {
+            "method": "GET",
+            "path": "/rest/api/2/attachment/7/content",
+            "query": None,
+            "body": None,
+        },
+    }
+    with pytest.raises(_FROZEN.PreflightError):
+        _FROZEN._command(case, launcher, launcher, tmp_path)
+    case["fallback_wire"] = {
+        "method": "GET",
+        "path": "/secure/attachment/7/a.txt",
+        "query": {},
+        "body": None,
+    }
+
+    _call, _destination, steps = _FROZEN._command(case, launcher, launcher, tmp_path)
+
+    assert [step["path"] for step in steps] == [
+        "/rest/api/2/attachment/7/content",
+        "/rest/api/2/attachment/7",
+        "/secure/attachment/7/a.txt",
+    ]
+
+
+def test_actual_python_wire_must_match_the_approved_sequence():
+    expected = [
+        {"method": "GET", "path": "/a", "query": {"start": "1"}, "body": None},
+        {"method": "POST", "path": "/b", "query": None, "body": {"jql": "x"}},
+    ]
+
+    assert _FROZEN._wire_matches(
+        expected,
+        [("GET", "/a", {"start": "1"}, None), ("POST", "/b", {}, {"jql": "x"})],
+    )
+    assert not _FROZEN._wire_matches(
+        expected,
+        [("GET", "/a", {"start": "2"}, None), ("POST", "/b", {}, {"jql": "x"})],
+    )
+    assert not _FROZEN._wire_matches(expected, [("GET", "/a", {"start": "1"}, None)])
 
 
 def test_unexpected_nested_values_in_successful_payload_are_not_reported():

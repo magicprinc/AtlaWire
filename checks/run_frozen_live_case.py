@@ -75,26 +75,22 @@ def _load_approval(bundle, case_id, approval_path, approval_sha256):
 
 
 def installed_fingerprint(site_packages):
-    """Bind installed sources and metadata, excluding derived bytecode caches.
+    """Bind every installed file, including bytecode a ``-B`` child can load.
 
-    Importing the wheel legitimately creates ``__pycache__`` entries, so a
-    manifest that included them would change merely by running the product.
-    Python validates a cache against its source, and every wheel source is also
-    compared byte-for-byte, so a changed dependency still fails the fingerprint.
+    ``-B`` stops Python from writing caches but not from loading an existing
+    one, and a matching timestamp header is enough for it to win. Caches are
+    therefore part of the manifest; create them before the preflight is bound
+    and keep ``PYTHONDONTWRITEBYTECODE=1`` for every child.
     """
     _require(site_packages.is_dir())
     digest = hashlib.sha256()
     for path in sorted(site_packages.rglob("*")):
         _require(not path.is_symlink() and not path.is_junction())
-        if not path.is_file():
-            continue
-        relative = path.relative_to(site_packages)
-        if "__pycache__" in relative.parts or path.suffix == ".pyc":
-            continue
-        digest.update(relative.as_posix().encode("utf-8"))
-        digest.update(b"\0")
-        with path.open("rb") as stream:
-            digest.update(hashlib.file_digest(stream, "sha256").digest())
+        if path.is_file():
+            digest.update(path.relative_to(site_packages).as_posix().encode("utf-8"))
+            digest.update(b"\0")
+            with path.open("rb") as stream:
+                digest.update(hashlib.file_digest(stream, "sha256").digest())
     return digest.hexdigest()
 
 
@@ -180,12 +176,15 @@ def _command(case, cli, python, bundle):
         query, body = options.get("query"), options.get("body")
         destination = options.get("destination")
     _require(case["wire"] == _wire(described, arguments, query, body))
-    if "fallback_wire" in case:
+    steps = [case["wire"]]
+    if compatibility:
+        # The fallback is a second approved HTTP request; a case that omits its
+        # expected path cannot prove which file the server advertised.
+        _require("fallback_wire" in case)
         fallback = case["fallback_wire"]
         attachment_id = arguments.get("id")
         _require(
-            compatibility
-            and isinstance(attachment_id, str)
+            isinstance(attachment_id, str)
             and isinstance(fallback, dict)
             and set(fallback) == {"method", "path", "query", "body"}
             and fallback["method"] == "GET"
@@ -196,12 +195,23 @@ def _command(case, cli, python, bundle):
             and "/"
             not in fallback["path"][len(f"/secure/attachment/{attachment_id}/") :]
         )
+        steps.append(
+            {
+                "method": "GET",
+                "path": f"/rest/api/2/attachment/{attachment_id}",
+                "query": None,
+                "body": None,
+            }
+        )
+        steps.append(fallback)
+    else:
+        _require("fallback_wire" not in case)
     if binary:
         _require(isinstance(destination, str))
         _require(Path(destination).resolve().parent == bundle / "outputs")
     else:
         _require(destination is None)
-    return call, destination
+    return call, destination, steps
 
 
 def _wire(described, arguments, query, body):
@@ -230,18 +240,59 @@ def _run(case, call, destination, pair, env):
             stdin=subprocess.DEVNULL,
         )
         if result.returncode != 0:
-            return result.returncode, None
+            return result.returncode, None, None
         document = json.loads(result.stdout)
         if document.get("ok") is not True:
-            return result.returncode, None
-        return result.returncode, document["data"]
+            return result.returncode, None, None
+        return result.returncode, document["data"], None
+    from urllib.parse import urlsplit
+
+    import requests
+
     from atlawire import read_operation
     from atlawire.operations import read_binary
 
     kwargs = dict(call["kwargs"])
     operation_id = kwargs.pop("operation_id")
     reader = read_binary if destination is not None else read_operation
-    return 0, reader(operation_id, pair.base_url, token=pair.token, **kwargs)
+    recorded = []
+    original = requests.Session.request
+
+    def recording_request(session, method, url, *args, **options):
+        parts = urlsplit(url)
+        body = options.get("data")
+        if body is not None:
+            try:
+                body = json.loads(body)
+            except TypeError, ValueError:
+                body = "<unparsed>"
+        query = {
+            str(key): str(value) for key, value in (options.get("params") or {}).items()
+        }
+        recorded.append((method.upper(), parts.path, query, body))
+        return original(session, method, url, *args, **options)
+
+    requests.Session.request = recording_request
+    try:
+        payload = reader(operation_id, pair.base_url, token=pair.token, **kwargs)
+    finally:
+        requests.Session.request = original
+    return 0, payload, recorded
+
+
+def _wire_matches(expected, recorded):
+    """True only for the exact approved method/path/query/body sequence."""
+    if len(expected) != len(recorded):
+        return False
+    for step, (method, path, query, body) in zip(expected, recorded, strict=True):
+        step_query = {
+            str(key): str(value) for key, value in (step["query"] or {}).items()
+        }
+        if method != step["method"] or path != step["path"] or query != step_query:
+            return False
+        if body != step["body"]:
+            return False
+    return True
 
 
 def _observed(case, payload, destination):
@@ -328,7 +379,7 @@ def main():
             bundle, args.case, args.approval, args.approval_sha256
         )
         cli, python = _verify_installation(bundle, receipt)
-        call, destination = _command(case, cli, python, bundle)
+        call, destination, expected_wire = _command(case, cli, python, bundle)
         pair, profile = _saved_target(case, receipt)
     except Exception:  # noqa: BLE001 -- no unverified input enters diagnostics
         print("live-case: blocked (preflight mismatch)", file=sys.stderr)
@@ -341,8 +392,9 @@ def main():
     execution = "error"
     exit_code = None
     observed = {}
+    recorded = None
     try:
-        exit_code, payload = _run(case, call, destination, pair, env)
+        exit_code, payload, recorded = _run(case, call, destination, pair, env)
         if payload is not None:
             observed = _observed(case, payload, destination)
             execution = "completed"
@@ -350,6 +402,11 @@ def main():
         execution = "timeout"
     except Exception:  # noqa: BLE001 -- upstream exception text stays out of the receipt
         execution = "error"
+    wire_match = None
+    if recorded is not None:
+        wire_match = _wire_matches(expected_wire, recorded)
+        if not wire_match and execution == "completed":
+            execution = "wire_mismatch"
     print(
         json.dumps(
             {
@@ -362,7 +419,9 @@ def main():
                 "cwd": case["cwd"],
                 "interface": case["interface"],
                 "request_cap": case["request_cap"],
-                "wire_observed": False,
+                "wire_observed": recorded is not None,
+                "wire_match": wire_match,
+                "wire_requests": None if recorded is None else len(recorded),
                 "observed": observed,
                 "exit": exit_code,
                 "execution": execution,

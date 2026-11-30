@@ -30,7 +30,7 @@ critical path. Retain the useful existing read functionality and BBK workflows.
 - `budget_114`: research the byte budget in both fetch modes and with parallel
   workers, then decide and verify an accurate public contract.
 - `version_115`: increment the package version for a changed wheel and update
-  the release documentation to match. The next candidate is `0.9.12`.
+  the release documentation to match. The next candidate is `0.9.13`.
 
 Starting revision: `28f825f` (audit fixes on `ed25863`); package version
 `0.9.10`. The existing `dist/` wheel and [prior receipt](../../checks/VERIFICATION-RECEIPT.md)

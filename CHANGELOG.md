@@ -10,6 +10,23 @@ installation is from this checkout or from a wheel built here. The entries below
 the read-only surface: the initial command batch, the agent-facing batch (commits
 `2960a43..a4efee1`), and everything added up to `v0.9.1`.
 
+## [0.9.13] - 2026-11-30
+
+### Fixed
+
+- The Jira attachment fallback now also ties an `id`-less metadata document to
+  the saved deployment context. The same-origin `self` link must match the
+  full `<context>/rest/api/2/attachment/{id}` path; a link for the same host
+  but another context is refused before the file request.
+
+### Changed
+
+- The acceptance preflight requires the approved fallback path for
+  `jira.attachment.content`, fingerprints installed bytecode as well as
+  sources, and verifies the actual Python wire sequence against the frozen
+  method, path, query and body. CLI rows keep `wire_observed=false` and use
+  the frozen digest.
+
 ## [0.9.12] - 2026-11-30
 
 ### Fixed

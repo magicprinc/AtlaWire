@@ -731,9 +731,8 @@ def _metadata_identity_matches(
         origin = urlsplit(base)
     except ValueError:
         return False
-    return _is_same_origin(target, origin) and target.path.rstrip("/").endswith(
-        f"/rest/api/2/attachment/{attachment_id}"
-    )
+    expected = f"{origin.path.rstrip('/')}/rest/api/2/attachment/{attachment_id}"
+    return _is_same_origin(target, origin) and target.path.rstrip("/") == expected
 
 
 def _attachment_metadata(
