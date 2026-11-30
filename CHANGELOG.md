@@ -10,6 +10,17 @@ installation is from this checkout or from a wheel built here. The entries below
 the read-only surface: the initial command batch, the agent-facing batch (commits
 `2960a43..a4efee1`), and everything added up to `v0.9.1`.
 
+## [0.9.17] - 2026-11-30
+
+### Fixed
+
+- An undecodable UTF-8 filename in a ZIP local header now raises one bounded
+  archive error instead of a `UnicodeDecodeError` traceback.
+- The acceptance runner requires the `values` array for a frozen compare
+  identity list, so an omitted array cannot pass as an empty result, and it
+  rejects a Python row whose wall time is below the 30 s transport read limit;
+  the documented outer supervisor enforces the row deadline.
+
 ## [0.9.16] - 2026-11-30
 
 ### Fixed

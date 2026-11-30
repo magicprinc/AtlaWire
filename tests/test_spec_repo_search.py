@@ -225,6 +225,24 @@ def _reserved_deflate(data, name):
     return bytes(corrupted)
 
 
+def _corrupt_local_name(data, name):
+    """Keep the central name valid but make the local UTF-8 name undecodable."""
+    with zipfile.ZipFile(io.BytesIO(data)) as archive:
+        info = archive.getinfo(name)
+    corrupted = bytearray(data)
+    corrupted[info.header_offset + 30] = 0xFF
+    return bytes(corrupted)
+
+
+def test_an_undecodable_local_zip_name_is_a_bounded_error(server):
+    state, base = server
+    data = _zip({"src/A.java": "needle\n", "Caf\u00e9.java": "needle\n"})
+    state.archive_bytes = _corrupt_local_name(data, "Caf\u00e9.java")
+
+    with pytest.raises(AtlaWireError, match="unreadable entry"):
+        _search(base, fetch="archive")
+
+
 def test_a_deflate_error_in_an_archive_entry_is_bounded(server):
     """A reserved DEFLATE block raises zlib.error before the CRC check."""
     state, base = server

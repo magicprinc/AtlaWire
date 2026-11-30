@@ -826,6 +826,7 @@ def _scan_archive(
             except (
                 zipfile.BadZipFile,
                 zlib.error,
+                UnicodeDecodeError,
                 OSError,
                 RuntimeError,
                 NotImplementedError,
