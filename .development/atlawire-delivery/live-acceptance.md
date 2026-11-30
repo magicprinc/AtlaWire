@@ -1,4 +1,4 @@
-# Live tester handoff for AtlaWire 0.9.12
+# Live tester handoff for AtlaWire 0.9.13
 
 Status: **candidate only; live execution is blocked pending the signed-off
 preflight below.** The tester executes approved rows and records observations.
@@ -9,12 +9,12 @@ triage and changes.
 
 | Input | Value |
 |---|---|
-| Wheel source | `8199804`; Windows CPython 3.14.10, uv 0.13.10 |
-| Wheel file | `atlawire-0.9.12-py3-none-any.whl` |
-| Wheel SHA-256 | `846aad8689998a709b89217518fd3b480fde6c9732a03931d16db88b6ab4288e` |
-| Exported runtime lock SHA-256 | `ef06375f2ddabc751a408cc47f52ac17461626756102ddf554007d9b29938611` |
-| Bound case sheet SHA-256 | `c30bd3c38d621e4133a8751395f00de866fbb7128d54fc12389c5c49174fd4cd` |
-| Local preflight record SHA-256 | `a21f924bb497f90fe0228d4f1506a9f3d1fa67b949d6cf4f9b5a0777edf2712d` |
+| Wheel source | `56b8915`; Windows CPython 3.14.10, uv 0.13.10 |
+| Wheel file | `atlawire-0.9.13-py3-none-any.whl` |
+| Wheel SHA-256 | `424b705c2665876d47e87b60057fc2f67048857d03139e66e10c1d9fe33636eb` |
+| Exported runtime lock SHA-256 | `68d7c952ce144909585f5d0dab6f45fdafbd77e3f2347923bc404005b32303e1` |
+| Bound case sheet SHA-256 | `f84b619c64474319ea517ba6554f34173b0019a4a2ef6c39f121c9b841768443` |
+| Local preflight record SHA-256 | `3010eef48337ab290c90c61b5d9fbb5958d14bab858868164426c08a2e071ab7` |
 | Installed launchers | `installed/Scripts/atlawire.exe` and `installed/Scripts/python.exe` relative to the candidate directory |
 | Deployment observations | Jira Server 8.22.2; Bitbucket Server 5.10.0; Confluence deployment version unobserved; 6.6.0 is a reference only |
 
@@ -30,7 +30,7 @@ differential rows. No row is approved. If every pending registered row is
 admitted, one execution of each has a combined ceiling of 52 CLI and 22 Python
 requests. The blocked rows and the separate discovery traffic are excluded.
 
-### Jira Server attachment compatibility (implemented in 0.9.12)
+### Jira Server attachment compatibility (implemented in 0.9.12, hardened in 0.9.13)
 
 On the verified Jira server the declared
 `GET /rest/api/2/attachment/{id}/content` returned 404 for a metadata-confirmed
@@ -38,14 +38,17 @@ attachment. The same-origin, context-bound `/secure/attachment/{id}/…` URL
 advertised by Jira returned 200, size matching metadata, and a digest.
 
 `jira.attachment.content` now keeps its ID, arguments, receipt and direct
-behavior. Only after a 404 it reads the attachment metadata once, requires the
-returned ID and size, and downloads the advertised path after re-deriving it
-against the saved scheme/host/port, deployment context and
-`/secure/attachment/{same id}/` prefix with one decoded-safe filename segment.
-Generic route access is unchanged. 401/403, redirects, transport failures,
-foreign origins, wrong contexts, ID mismatches and unsafe names never reach
-the fallback file request. The worst case is three requests; publication,
-byte limits and digest remain the existing ones.
+behavior. Only after a 404 it reads the attachment metadata once and requires
+a positive size plus one identity signal: a returned `id` when present,
+otherwise a same-origin `self` link whose full path is exactly
+`<context>/rest/api/2/attachment/{id}`. Jira 8.22 omits `id`, so a link for the
+same host but another deployment context is refused. It then downloads the
+advertised path after re-deriving it against the saved scheme/host/port,
+context and `/secure/attachment/{same id}/` prefix with one decoded-safe
+filename segment. Generic route access is unchanged. 401/403, redirects,
+transport failures, foreign origins, wrong contexts, ID mismatches and unsafe
+names never reach the fallback file request. The worst case is three requests;
+publication, byte limits and digest remain the existing ones.
 
 Loopback coverage proves direct success (one request), fallback success,
 metadata without retries, token-echo refusal, ten unsafe-name refusals,
@@ -76,10 +79,11 @@ path. Do not use `login`, change config, or substitute an elevated PAT.
 
 Pass the local approval path and its SHA-256, obtained separately from the
 maintainer, to the gated runner. It verifies the approval and runner digests,
-sheet and candidate files, including the installed runtime, before importing
-AtlaWire or starting a launcher. The build receipt already records the pinned
-launcher versions, import identity and offline catalog check. Use that evidence
-and let the runner bind the current files before starting either launcher.
+sheet and candidate files, including every installed file and bytecode cache,
+before importing AtlaWire or starting a launcher. Bind the preflight only after
+all installation and preparation are finished, because imports may create new
+caches; keep `PYTHONDONTWRITEBYTECODE=1` for the children. A Jira attachment
+case must name its approved `fallback_wire`, and a case without it is refused.
 It then verifies the exact case and saved profile path and target fingerprint.
 Each command below selects one row; it does not start the legacy smoke or
 differential suite:
@@ -100,7 +104,10 @@ CLI reads it in its own process. The runner captures the exact literal argv
 without a shell and does not forward child stdout/stderr. The Python sibling calls
 `atlawire.read_operation` with the same ID, arguments, query and body.
 It resolves the corresponding pair inside the pinned Python process via
-`load_saved_credentials(product, allow_http_loopback=False)`. For binary
+`load_saved_credentials(product, allow_http_loopback=False)`. For a Python row
+the runner records the actual method, path, query and body of every request and
+fails the row on any difference from the frozen sequence; a permitted retry is
+still a recorded mismatch for review. For binary
 use `atlawire.operations.read_binary` and a separate new destination.
 For a Python row, set `$timeoutSeconds` to the row's timeout and use:
 
@@ -212,29 +219,32 @@ Detailed per-check logs are local under `checks/test-results/` for this run;
 they name an internal fixture, so they are not committed. This section is the
 sanitized tracked summary.
 
-- Source suite: 1398 passed and two POSIX permission skips (444.18 s) on
-  CPython 3.14.10 with the installed 0.9.12 metadata visible. The skips are the
+- Source suite: 1402 passed and two POSIX permission skips (444.77 s) on
+  CPython 3.14.10 with the installed 0.9.13 metadata visible. The skips are the
   documented POSIX credential-permission cases; no Windows ACL verdict.
-- Focused attachment/harness suite: 70 passed. It covers direct success, the
-  fallback, identity through metadata `self`, ten unsafe names, interruption,
-  collision, the no-retry metadata ceiling and CLI/Python parity. The exact
-  installed interpreter rejected missing approval and a runtime fingerprint
-  mismatch; all 40 pending registered rows matched their installed routes,
-  inputs and request ceilings.
+- Focused attachment/harness suite: 74 passed. It covers direct success, the
+  fallback, identity through metadata `self` including the deployment-context
+  mismatch, ten unsafe names, interruption, collision, the no-retry metadata
+  ceiling, CLI/Python parity, mandatory `fallback_wire`, installed-bytecode
+  binding and actual-wire comparison.
 - Installed wheel: 32 packaged files byte-identical to committed source, 10
   hash-locked runtime dependencies and `uv pip check` clean. Both launchers and
   the Python SDK ran from an external directory. The 17-request loopback smoke
-  covered all three products and the Jira fallback.
+  covered all three products and the Jira fallback. The bound preflight stayed
+  unchanged after the live runs.
 - BBK/AtlaWire parity: both actual pinned launchers matched exact ordered
   JQL/CQL identities; the worst case was 2/10 and 20/10 requests, including
   BBK's Basic-auth fallback.
-- Live fix replay: CLI and Python downloaded 603,507 identical bytes with the
-  independently recorded SHA-256; an instrumented Python run observed exactly
-  three GETs (content 404, metadata, advertised file). No write and no
-  redirect.
+- Live fix replay on 0.9.13: CLI and Python downloaded 603,507 identical bytes
+  with the independently recorded SHA-256; an instrumented Python run observed
+  exactly three GETs (content 404, metadata, advertised file). No write and no
+  redirect. The earlier 0.9.12 attempt failed because Jira metadata omits `id`;
+  the committed rule accepts a same-origin `self` link and the failure remains
+  in the local log.
 - Ruff, Pyright, offline lock freshness, six generated-surface checks and the
   static registry audit passed. No hosted GitHub Actions run was observed; the
   3.14 job's own script was executed locally against the offline cache.
 - Contention note: one concurrent full-suite run failed one repo-search regex
-  test under CPU contention (helper timeout). The isolated rerun and the
-  authoritative run alone passed; logged as environment, not a product defect.
+  test. The cause was not established; the isolated rerun and the later runs
+  alone passed. Logged as an unproven environment effect, not a proven product
+  defect.
