@@ -194,6 +194,31 @@ def test_parity_launchers_can_name_the_verified_interpreters(monkeypatch) -> Non
     assert _PARITY.launcher("bbk")[0] == "C:/bbk/python.exe"
 
 
+def test_parity_dispatch_uses_each_pinned_launcher_without_forwarding_it(tmp_path):
+    bbk_package = tmp_path / "bbk"
+    bbk_package.mkdir()
+    (bbk_package / "__main__.py").touch()
+    environ = {
+        "ATLAWIRE_LIVE_PYTHON": "C:/wheels/python.exe",
+        "ATLAWIRE_PARITY_BBK_PYTHON": "C:/legacy/python.exe",
+        "ATLAWIRE_PARITY_BBK_ROOT": str(tmp_path),
+    }
+    launched = []
+
+    def runner(argv, *, env, **kwargs):
+        launched.append((argv[0], argv[4]))
+        assert not set(environ).intersection(env)
+        return subprocess.CompletedProcess(argv, 0, b"[]", b"")
+
+    args = ("jql", "key = DEMO-42", "--json", "--limit", "10")
+    _PARITY.run_both(args, runner=runner, environ=environ)
+
+    assert launched == [
+        ("C:/legacy/python.exe", "bbk"),
+        ("C:/wheels/python.exe", "atlawire"),
+    ]
+
+
 def test_parity_children_cannot_load_a_user_site_package(monkeypatch) -> None:
     """-P covers the script path; the user site must also be disabled."""
     monkeypatch.delenv("ATLAWIRE_LIVE_PYTHON", raising=False)

@@ -9,7 +9,7 @@ Five read-only workflows are compared with real subprocess entrypoints:
 
 * ``jql``: ordered Jira issue keys from one identical JQL query.
 * ``cql``: ordered Confluence content IDs from one identical CQL query.
-* ``search``: ordered ``(project, repository, path)`` triples from one
+* ``search``: a set of ``(project, repository, path)`` triples from one
   identical indexed-code query scoped to the same repository.
 * ``jira-author-comments``: ``(issue key, comment ID)`` pairs for the current
   user in one project and a 90-day issue-update window. BBK runs with
@@ -685,7 +685,7 @@ def run_tool(
     environment = child_environment(base, tool=tool)
     try:
         completed = runner(
-            [*launcher(tool, environment), *plan],
+            [*launcher(tool, base), *plan],
             env=environment,
             capture_output=True,
             timeout=timeout,
