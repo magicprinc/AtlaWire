@@ -189,11 +189,12 @@ JQL 2/10 and CQL 20/10 requests respectively (BBK/AtlaWire), including BBK's
 specified ordered synthetic identities. This is installed parity preflight
 evidence and does not admit a live differential row.
 
-The five reviewed nodes were also run live on the real deployment on 0.9.17:
-JQL keys, CQL content IDs, indexed-search identities and one-file pinned grep
-matched exactly; the author-comments node was inconclusive because the reused
-fixture had no matching comment in both tools. The 0.9.17 product change is the
-archive-entry boundary and transport product context, outside those nodes.
+The five reviewed nodes were also run live on the real deployment on 0.9.17.
+JQL keys, CQL content IDs, indexed-search identities, one-file pinned grep and
+author comments all matched exactly. The author-comments fixture was found
+through the documented current-user query; it is a comment inside the 90-day
+project window. The 0.9.17 product change is the archive-entry boundary and
+transport product context, outside those nodes.
 
 ## Detailed evidence and reconciliation
 
