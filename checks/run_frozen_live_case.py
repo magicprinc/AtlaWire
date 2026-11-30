@@ -349,7 +349,7 @@ def _wire_matches(expected, recorded, origin):
             or status != step.get("status", 200)
         ):
             return False
-        if body != step["body"]:
+        if not _same_value(body, step["body"]):
             return False
     return True
 
@@ -385,12 +385,13 @@ def _observed(case, payload, destination):
     if "status_id" in expected:
         observed["status_id"] = payload.get("fields", {}).get("status", {}).get("id")
     if "identities" in expected:
-        if "values" in payload:
+        values = payload.get("values")
+        if isinstance(values, list):
             observed["identities"] = [
                 row.get("id")
                 if case["operation"].endswith("commits")
                 else row.get("path", {}).get("toString")
-                for row in payload["values"]
+                for row in values
             ]
         if "isLastPage" in payload:
             observed["last"] = payload["isLastPage"]
@@ -436,6 +437,10 @@ def _same_value(value, expected):
         return len(value) == len(expected) and all(
             _same_value(actual, wanted)
             for actual, wanted in zip(value, expected, strict=True)
+        )
+    if isinstance(expected, dict):
+        return set(value) == set(expected) and all(
+            _same_value(value[key], expected[key]) for key in expected
         )
     return value == expected
 

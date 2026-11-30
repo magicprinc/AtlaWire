@@ -349,6 +349,16 @@ def test_actual_python_wire_must_match_the_approved_sequence():
     assert not _FROZEN._wire_matches(
         expected, [("GET", origin, "/a", {"start": "1"}, None, 200)], origin
     )
+    # JSON false and 0 are different wire values even though Python compares
+    # them equal; the prepared body must match by type.
+    body_case = [
+        {"method": "POST", "path": "/b", "query": None, "body": {"startAt": 0}}
+    ]
+    assert not _FROZEN._wire_matches(
+        body_case,
+        [("POST", origin, "/b", {}, {"startAt": False}, 200)],
+        origin,
+    )
 
 
 def test_unexpected_nested_values_in_successful_payload_are_not_reported():
@@ -415,6 +425,12 @@ def test_compare_identities_require_the_values_array():
         case, {"values": [], "isLastPage": True, "nextPageStart": None}, None
     )
     assert projected["identities"] == [] and complete is True
+
+    for wrong in ({}, ""):
+        projected, complete = _FROZEN._observed(
+            case, {"values": wrong, "isLastPage": True, "nextPageStart": None}, None
+        )
+        assert "identities" not in projected and complete is False
 
 
 def test_a_python_row_rejects_a_wall_time_the_transport_cannot_honor(tmp_path):

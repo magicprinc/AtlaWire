@@ -129,10 +129,13 @@ runner, bundle, case, approval, digest, timeout = sys.argv[1:]
 argv = [sys.executable, "-I", "-S", "-B", runner, "--bundle", bundle,
         "--case", case, "--approval", approval, "--approval-sha256", digest]
 try:
-    completed = subprocess.run(argv, cwd=bundle, timeout=int(timeout), check=False)
+    completed = subprocess.run(argv, cwd=bundle, timeout=int(timeout), check=False,
+                               capture_output=True, text=True)
 except subprocess.TimeoutExpired:
+    # Discard any partial success line; publish exactly one timeout row.
     print(json.dumps({"case": case, "execution": "timeout", "wire_observed": False}))
     raise SystemExit(1) from None
+print(completed.stdout, end="")
 raise SystemExit(completed.returncode)
 '@
 & $python -I -S -B -c $supervise $frozenRunner $bundle $caseId `
