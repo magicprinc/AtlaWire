@@ -54,17 +54,28 @@ Output and failure shape:
 - **`--limit`, `--start`, `--max-pages`.** `--limit` caps rows where the command
   declares it (for `issue-comments` it is the per-page `maxResults`); `--start`
   selects a page on Confluence paged commands; `--max-pages` bounds the page walk.
-  `jql` and `mine` default to 50 rows, `prs`/`my-prs`/`tags` to 25, `commits` to 15,
-  `children`/`spaces` to 100, page attachments/comments/labels to 50/25/200, and
-  `grep-repo` to 200 hits.
+  `jql` and `mine` default to 50 rows, `prs`/`my-prs`/`tags`/`cql` to 25,
+  `commits` to 15, `children`/`spaces` to 100, page attachments/comments/labels
+  to 50/25/200, and `grep-repo` to 200 hits. A capped `jql --json` also prints one
+  `# showing N of M issue(s); the search is truncated.` note on stderr, so a
+  caller that keeps only stdout still gets `truncated: true` in the envelope.
+- **`issue --json`.** Unlike the short row projections, `issue` prints the server
+  issue envelope (`expand`, `id`, `self`, `fields`, `renderedFields`) unchanged;
+  `--expand` replaces the default `renderedFields` expansion. `atlawire --version`
+  prints the installed version and needs no credentials or network.
 - **Completeness metadata.** When a cap can hide rows, the JSON says so:
   `truncated`/`complete` (and `total` when the server reports it) in `issue-comments`,
   `space-content`, `scan-extension`, `grep-repo`, and the Jira search / Confluence
   children / Bitbucket tag and commit metadata. A bare array without such a field is
-  not proof that nothing else exists; a search hit is also not proof.
+  not proof that nothing else exists; a search hit is also not proof. `mine` and
+  `spaces` return bare arrays even when `--limit` cut the result, so treat a short
+  `mine` or `spaces` reply as a bounded page and raise the limit rather than
+  concluding the list is complete.
 - **Exit codes.** `0` success; `2` usage or validation failure (unknown flag,
   malformed `--params`, conflicting `--json`/`--raw`); `1` read failure (HTTP,
-  transport, refused truncation, or exhausted page budget).
+  transport, refused truncation, exhausted page budget, or a returned resource
+  that fails the command's identity check, such as `page` given an id that is not
+  a page).
 - **Errors.** Expected failures never print a traceback and never include the bearer
   token. Legacy commands print one `Error: …` line on stderr; `read`/`read-operation`
   print one JSON envelope and may include a bounded server `body` for an arrived HTTP
@@ -99,6 +110,21 @@ For the Python library use the same environment explicitly:
 C:/Z/py/.venv/Scripts/python.exe -I -B -c "import atlawire; print(atlawire.__version__)"
 ```
 
+The Python read path is the same registry the CLI uses. Resolve the pair in
+process and never print it:
+
+```shell
+C:/Z/py/.venv/Scripts/python.exe -I -B -c "import atlawire; from atlawire.credentials import load_saved_credentials; p = load_saved_credentials('jira', allow_http_loopback=False); d = atlawire.read_operation('jira.issue.issueidorkey', p.base_url, token=p.token, arguments={'issueIdOrKey': 'DEMO-1'}); print(d['key'], d['fields']['status']['id'])"
+```
+
+`atlawire.read_operation(operation_id, base_url, *, token, arguments, query=None,
+body=None)` runs exactly one registered read and returns the decoded server
+object; `atlawire.operations.read_binary(operation_id, base_url, token=…,
+arguments=…, destination=…)` publishes one file and returns its receipt.
+`atlawire.operations.list_operations()` prints the registered inventory without
+a request, and `atlawire.describe_operation(id)` gives one operation's method,
+path, arguments and response kind.
+
 The editable checkout install is not the verified artifact. The exact deployed
 wheel, its SHA-256 and the rollback are in
 [LOCAL-DEPLOY.md](../.development/atlawire-delivery/LOCAL-DEPLOY.md).
@@ -117,6 +143,11 @@ environment variable names, plus an `operations` list of the canonical reads.
 It resolves no product URL or token, opens no credential file, and makes no
 network request. stdout carries only the JSON document. Use it instead of
 guessing a command name or probing a deployment.
+
+`--catalog.operations` names only the three canonical reads
+(`jira.project.get`, `confluence.space.get`, `bitbucket.repository.get`). The
+full registered read inventory is `atlawire operations`; that is the list to use
+before concluding that no operation exists for a resource.
 
 ## Run a canonical read
 
@@ -277,6 +308,13 @@ per-term cap may be omitted, Bitbucket covers only code indexed by the Search
 plugin (typically the default branch), and counts are merged unique rows. The
 response always includes these limitations.
 
+A Confluence hit may be an attachment (`type: "attachment"`) rather than a page.
+That row is metadata only: `page <id>` refuses it with exit `1` and one `Error:`
+line, and the content cannot be opened from `find`. Use the parent page id from
+the hit's `url` (`pageId=…`) as the page to open, or list the parent's
+attachments with `read confluence.content.attachments`; treat the attachment row
+itself as a locator, not as evidence.
+
 ### Static allowlisted REST reads
 
 `operations` prints the static operation catalog with no credential or network
@@ -387,10 +425,11 @@ For `jql`, `--limit` is 1–1000 and defaults to 50; it caps rows, not proof of
 completeness. `--fields` and/or `--expand` switch `jql` to one raw search envelope
 with those values sent verbatim. `issue --expand` replaces the default
 `renderedFields` expansion. `issue-comments` reads up to 50 comments per page and
-defaults to 100 pages; `--limit` becomes the per-page `maxResults`, and a thread cut
-by that limit prints `{rows, truncated, total}` (and `--json` always prints that
-object) with a stderr note. A pagination error or page cap exits nonzero and prints
-no partial thread.
+defaults to 100 pages; `--limit` becomes the per-page `maxResults`. A thread cut
+by that limit reports `{rows, truncated, total}`; `--json` always prints that
+object and adds no stderr note, while the TSV form prints the same envelope plus
+one `# showing N of M comment(s)` line on stderr. A pagination error or page cap
+exits nonzero and prints no partial thread.
 
 `issue-remote-links` prints the issue's remote links as one JSON array. A pasted
 browse URL supplies only the key; the configured Jira instance remains the only
@@ -478,6 +517,14 @@ exact UTF-8 bytes with no added newline or translation. It uses the same single
 page read, is mutually exclusive with `--markdown`, and fails before output on
 unencodable text. Without either flag, `page` still prints JSON.
 
+`page --markdown` renders the fetched storage XHTML locally into one Markdown
+document: the title becomes a heading, headings, lists, links, tables and code
+blocks are converted, and inline HTML is reduced to text. It performs no I/O, no
+macro expansion and no server call beyond the single page read. A storage body
+above 1,000,000 characters is emitted as a labelled literal block instead of a
+partial conversion, so an over-cap page is visibly unrendered rather than
+silently truncated.
+
 `page-attachments`, `page-comments`, and `page-labels` print one raw JSON page
 each, including metadata, pagination fields, and `_links`. `--start` defaults to
 0; `--limit` accepts 1–1000 and defaults to 50, 25, and 200 respectively.
@@ -521,6 +568,13 @@ full plugin safety.
 
 Scope indexed search to one repository. The search plugin is read-only: AtlaWire
 sends one fixed POST and never mutates content.
+
+`prs`/`my-prs` default to `--state OPEN`; a merged or declined change needs
+`--state MERGED`, `--state DECLINED`, or `--state ALL` (`my-prs` offers the three
+explicit states). `--role` is `AUTHOR`/`REVIEWER`/`PARTICIPANT`, and `--order`
+is `NEWEST`/`OLDEST`. `repos PROJECT` needs the uppercase project key, while
+`projects` lists the keys and `repos` rows contain only `slug`/`name`/`state`/
+`public`, so carry the project key from `projects` into `PROJECT/slug` yourself.
 
 ```shell
 atlawire search 'WidgetService' \
