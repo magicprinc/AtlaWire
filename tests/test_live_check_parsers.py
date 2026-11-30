@@ -44,6 +44,7 @@ _PARITY = _load("bbk_live_parity_checks", _ROOT / "checks" / "test_bbk_live_pari
 _SEMANTIC = _load("semantic_live_checks", _ROOT / "checks" / "e2e_semantic_live.py")
 _FROZEN = _load("frozen_live_case", _ROOT / "checks" / "run_frozen_live_case.py")
 _SUPERVISOR = _load("python_case_supervisor", _ROOT / "checks" / "run_python_case.py")
+_ACCEPT = _load("acceptance_batch", _ROOT / "checks" / "run_acceptance.py")
 
 JQL_ARRAY = [{"key": "DEMO-1"}, {"key": "DEMO-2"}]
 JQL_ENVELOPE = {"rows": JQL_ARRAY, "truncated": False, "total": 2}
@@ -497,21 +498,24 @@ def test_a_missing_frozen_field_is_not_a_completed_case():
     assert complete is False  # ``next`` was not projected, so it cannot match
 
 
-def test_supervisor_publishes_exactly_one_timeout_row():
+def test_supervisor_discards_a_flushed_success_line_on_timeout():
+    """A receipt already on the pipe must not survive alongside the timeout row."""
     command = [
         sys.executable,
         "-c",
-        'import time; print(\'{"case":"x","execution":"completed"}\'); time.sleep(5)',
+        (
+            "import time;"
+            'print(\'{"case":"x","execution":"completed"}\', flush=True);'
+            "time.sleep(5)"
+        ),
     ]
 
     line, code = _SUPERVISOR.supervise(command, "x", 1)
 
     assert code == 1
-    assert json.loads(line) == {
-        "case": "x",
-        "execution": "timeout",
-        "wire_observed": False,
-    }
+    assert line.splitlines() == [
+        '{"case": "x", "execution": "timeout", "wire_observed": false}'
+    ]
 
 
 def test_supervisor_publishes_a_blocked_row_for_a_preflight_exit():
@@ -521,6 +525,80 @@ def test_supervisor_publishes_a_blocked_row_for_a_preflight_exit():
 
     assert code == 2
     assert json.loads(line)["execution"] == "blocked"
+
+
+def test_supervisor_publishes_a_blocked_row_when_the_child_cannot_start(tmp_path):
+    """A missing bundle, interpreter or cwd is one row, not a bare traceback."""
+    line, code = _SUPERVISOR.supervise(
+        [sys.executable, "-c", "pass"], "x", 10, cwd=tmp_path / "missing"
+    )
+
+    assert code == 2
+    assert json.loads(line) == {
+        "case": "x",
+        "execution": "blocked",
+        "wire_observed": False,
+    }
+
+
+@pytest.mark.parametrize(
+    "script, expected",
+    [("pass", "error"), ("print('not a receipt')", "error")],
+)
+def test_a_zero_exit_without_a_receipt_is_not_a_pass(script, expected):
+    line, code = _SUPERVISOR.supervise([sys.executable, "-c", script], "x", 10)
+
+    assert code == 1
+    assert json.loads(line)["execution"] == expected
+
+
+def test_batch_python_rows_use_the_supervised_command_and_row_timeout(tmp_path):
+    """The batch must run the documented supervisor path, not a bare child."""
+    bundle, runner = tmp_path / "bundle", tmp_path / "checks/run_frozen_live_case.py"
+    python = bundle / "installed/Scripts/python.exe"
+    supervisor = runner.with_name("run_python_case.py")
+    approval = bundle / "approval.json"
+    case = {
+        "id": "row-python",
+        "interface": "python",
+        "timeout_s": 60,
+    }
+
+    assert _ACCEPT.command_for(
+        case,
+        bundle=bundle,
+        python=python,
+        runner=runner,
+        supervisor=supervisor,
+        approval=approval,
+        digest="0" * 64,
+    ) == [
+        str(python),
+        "-I",
+        "-S",
+        "-B",
+        str(supervisor),
+        str(runner),
+        str(bundle),
+        "row-python",
+        str(approval),
+        "0" * 64,
+        "60",
+    ]
+    assert _ACCEPT.outer_timeout(case) == 90
+
+    cli_case = {**case, "interface": "cli"}
+    argv = _ACCEPT.command_for(
+        cli_case,
+        bundle=bundle,
+        python=python,
+        runner=runner,
+        supervisor=supervisor,
+        approval=approval,
+        digest="0" * 64,
+    )
+    assert argv[4:6] == [str(runner), "--bundle"]
+    assert str(supervisor) not in argv
 
 
 def test_legacy_smoke_refuses_an_unbound_direct_launch():

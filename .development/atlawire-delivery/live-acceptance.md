@@ -118,16 +118,25 @@ fails the row on any difference from the frozen sequence; a permitted retry is
 still a recorded mismatch for review. For binary
 use `atlawire.operations.read_binary` and a separate new destination.
 For a Python row, set `$timeoutSeconds` to the row's timeout and use the
-checked-in supervisor:
+checked-in supervisor. Resolve it to an absolute path, because the working
+directory is the external bundle:
 
 ```powershell
-& $python -I -S -B checks/run_python_case.py $frozenRunner $bundle $caseId `
+$supervisor = Join-Path $bundle 'checks/run_python_case.py'
+& $python -I -S -B $supervisor $frozenRunner $bundle $caseId `
     $reviewedApproval $reviewedApprovalSha256 $timeoutSeconds
 ```
 
-The supervisor captures the child, publishes exactly one receipt, discards a
-partial success line on timeout, and emits one `blocked` row when the child
-exits 2 without stdout.
+The supervisor captures the child and publishes exactly one receipt: it
+discards a partial success line on timeout, emits one `blocked` row when the
+child exits 2 or cannot start, and treats an exit without a receipt as an
+`error` with a nonzero status. A missing receipt is never a pass.
+
+`checks/run_acceptance.py --bundle $bundle` runs every bound row once through
+these same commands, so a batch row cannot use a different deadline or skip the
+supervisor. The approval file is input there; `--approval-label "<label>"` is
+the only way it writes one, and the label is stored verbatim and must not claim
+an independent review that did not happen.
 
 `-S` prevents site initialization until the runner has verified the installed
 runtime fingerprint. It projects only selected fields, fails a row whose
@@ -252,9 +261,13 @@ sanitized tracked summary.
   Python, with no missing or mismatched frozen field. The run was alone, bound
   to preflight `8125aad3…`; Jira issue/JQL/comment/attachment, Confluence
   page/CQL/attachment metadata and Bitbucket PR/compare/raw are covered.
-- The 40-row rerun used the tightened acceptance harness at `85df2bb`
-  (type-sensitive wire preflight, list-valued identities, one-row supervisor);
-  the wheel is unchanged.
+- The 40-row run used `checks/run_acceptance.py`: every Python row went through
+  `checks/run_python_case.py` with the row's own 60 s timeout, and every CLI row
+  kept the frozen runner's per-row timeout. All 40 receipts are `completed`; the
+  20 Python rows record `wire_match=true` and the 20 CLI rows
+  `wire_observed=false`. The wheel, preflight and sheet are unchanged. The
+  approval file carries the label `owner-authorized primary self-review
+  2026-11-30`, so this is an owner-authorized run, not an independent sign-off.
 - Agent workflows: **30/30** documented CLI/Python tasks passed, including
   whoami, issue and page reads, CQL, spaces, projects/repos, file, blame,
   commits, PR files/diff, indexed search and pinned grep.

@@ -16,13 +16,15 @@ the read-only surface: the initial command batch, the agent-facing batch (commit
 
 - Invalid UTF-8 in a ZIP central-directory member name now raises one bounded
   archive error; the decoder previously escaped as `UnicodeDecodeError`.
-- The acceptance runner requires `values` to be a list of compare rows and
-  compares prepared JSON bodies by type, so `false` cannot equal `0`.
 
 ### Changed
 
-- The documented Python-row supervisor captures child output and publishes
-  exactly one receipt; a timeout discards a partial success line.
+- The acceptance harness compares prepared JSON bodies and the frozen wire by
+  type, requires `values` to be a list of compare rows, and routes every batch
+  Python row through one supervisor with the row's own timeout.
+- The supervisor publishes exactly one receipt: it discards a partial success
+  line on timeout and emits one `blocked` or `error` row with a nonzero status
+  when a row cannot start or exits without a receipt.
 
 ## [0.9.17] - 2026-11-30
 
