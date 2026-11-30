@@ -19,6 +19,7 @@ import tempfile
 from pathlib import Path
 
 from atlawire.credentials import save_credentials
+from atlawire.file_publication import create_temporary_file, discard_temporary_file
 
 TOKEN = "synthetic-windows-acl-check-token"
 # Everyone, Authenticated Users, BUILTIN\Users and INTERACTIVE. SYSTEM and
@@ -76,12 +77,18 @@ def main() -> int:
         saved = save_credentials("jira", "https://jira.invalid", TOKEN)
         assert saved == root / "credentials.json" and saved.is_file()
         identity = _identity(saved)
+        staging = create_temporary_file(saved)
         broad = []
-        for label, path in (("directory", root), ("file", saved)):
+        for label, path in (
+            ("directory", root),
+            ("staged file", staging),
+            ("file", saved),
+        ):
             for rule in _rules(path):
                 if rule["type"] == "Allow" and rule["sid"] in BROAD_SIDS:
                     # Read access to a credential file is also disclosure.
                     broad.append(f"{label}: {rule['sid']} {rule['rights']}")
+        discard_temporary_file(staging)
         probe = root / "write-probe"
         probe.write_bytes(b"ok")
         probe.unlink()

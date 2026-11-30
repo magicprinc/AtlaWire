@@ -24,10 +24,12 @@ See [research coverage and evidence limits](RESEARCH-COVERAGE.md).
 
 ## Output contract
 
-Every command makes one bounded read and no server-side write. The two explicit
-local writes are `login`, which saves one token to the credentials file, and
-`--out` on `read`/`attachment-get`, which writes one new file and prints a
-receipt. Output and failure shape:
+Every read command makes one bounded read and no server-side write.
+`convert-body` is the exception: rendering can execute deployment macros, so
+treat conversion as outside the effect-free subset. The two explicit local
+writes are `login`, which saves one token to the credentials file, and `--out`
+on `read`/`attachment-get`, which writes one new file and prints a receipt.
+Output and failure shape:
 
 - **`--json` vs `--raw`.** `--json` prints the command's stable projection (short
   issue rows, flat resource objects, `{rows, truncated, total}` metadata); `--raw`
@@ -84,23 +86,29 @@ Run `atlawire <command> --help` for each command's exact flags before using it.
 
 ## On this machine
 
-The package is installed for the current user from this checkout. Run it without
-depending on the current directory:
+The verified wheel is installed in `C:/Z/py/.venv`, whose `Scripts` directory is
+on `PATH`. Run the console launcher from any directory:
 
 ```shell
-C:/Python315/python.exe -P -B -m atlawire --help
+atlawire --help
 ```
 
-`-P` keeps the checkout off `sys.path` while preserving the per-user install.
-`-B` avoids bytecode files. Do not use `-I`: it hides that install. The offline
-E2E tests use the installed `atlawire` console launcher.
+For the Python library use the same environment explicitly:
+
+```shell
+C:/Z/py/.venv/Scripts/python.exe -I -B -c "import atlawire; print(atlawire.__version__)"
+```
+
+The editable checkout install is not the verified artifact. The exact deployed
+wheel, its SHA-256 and the rollback are in
+[LOCAL-DEPLOY.md](../.development/atlawire-delivery/LOCAL-DEPLOY.md).
 
 ## Discover commands without credentials
 
 Start with the catalog when you need to know which command or flag exists:
 
 ```shell
-C:/Python315/python.exe -P -B -m atlawire --catalog
+atlawire --catalog
 ```
 
 `--catalog` is a top-level eager flag. It prints one JSON object containing the
@@ -115,7 +123,7 @@ guessing a command name or probing a deployment.
 Describe one operation before calling it:
 
 ```shell
-C:/Python315/python.exe -P -B -m atlawire --describe jira.project.get
+atlawire --describe jira.project.get
 ```
 
 The description contains the fixed method and route, the accepted path
@@ -124,7 +132,7 @@ array. Where `example.argv` is present, replace the sample identifiers with
 the intended resource. Run the operation through the shared read adapter:
 
 ```shell
-C:/Python315/python.exe -P -B -m atlawire read jira.project.get \
+atlawire read jira.project.get \
   --params '{"projectIdOrKey":"DEMO"}'
 ```
 
@@ -157,14 +165,14 @@ header.
 On the BBK host, the saved-file mode needs no credential options:
 
 ```shell
-C:/Python315/python.exe -P -B -m atlawire jira-me
+atlawire jira-me
 ```
 
 **Saving a token for the human.** `login` reads the token from a prompt without
 echo, so it never becomes an argument, a shell-history entry, or output:
 
 ```shell
-C:/Python315/python.exe -P -B -m atlawire login --product jira
+atlawire login --product jira
 ```
 
 It prints the full URL of the product's token page first, plus one status line,
@@ -203,7 +211,7 @@ shell and keep the pair together:
 ```shell
 export ATLAWIRE_JIRA_URL='https://jira.example.invalid/jira'
 # ATLAWIRE_JIRA_TOKEN is supplied by your secret provider; never echo it.
-C:/Python315/python.exe -P -B -m atlawire jira-me --token-from-env
+atlawire jira-me --token-from-env
 ```
 
 In PowerShell set the same names with `$env:ATLAWIRE_JIRA_URL` and
@@ -238,7 +246,7 @@ Use `find` with several formulations of the same question to locate candidate
 material across all three products in one call.
 
 ```shell
-C:/Python315/python.exe -P -B -m atlawire find "ported numbers" ported \
+atlawire find "ported numbers" ported \
   --limit 20 --json --token-from-env
 ```
 
@@ -277,13 +285,13 @@ JSON; it cannot accept a URL, method, body, header, or arbitrary query
 parameter.
 
 ```shell
-C:/Python315/python.exe -P -B -m atlawire operations
-C:/Python315/python.exe -P -B -m atlawire read-operation jira.project.get \
+atlawire operations
+atlawire read-operation jira.project.get \
   --params '{"projectIdOrKey":"DEMO"}' --token-from-env
-C:/Python315/python.exe -P -B -m atlawire read-operation \
+atlawire read-operation \
   bitbucket.repository.default-branch \
   --params '{"projectKey":"DEMO","repositorySlug":"widgets"}' --token-from-env
-C:/Python315/python.exe -P -B -m atlawire read-operation \
+atlawire read-operation \
   bitbucket.repository.compare-commits \
   --params '{"projectKey":"DEMO","repositorySlug":"widgets"}' \
   --query '{"from":"main","to":"release"}' --token-from-env
@@ -310,9 +318,9 @@ coverage.
 ### Standard REST reads
 
 ```shell
-C:/Python315/python.exe -P -B -m atlawire api-get jira /rest/api/2/myself
-C:/Python315/python.exe -P -B -m atlawire api-get confluence /rest/api/space --params '{"limit":1}'
-C:/Python315/python.exe -P -B -m atlawire api-request jira POST /rest/api/2/search \
+atlawire api-get jira /rest/api/2/myself
+atlawire api-get confluence /rest/api/space --params '{"limit":1}'
+atlawire api-request jira POST /rest/api/2/search \
   --body '{"jql":"order by created DESC","maxResults":1}'
 ```
 
@@ -334,7 +342,7 @@ complete.
 ### Identity: check all three pairs
 
 ```shell
-C:/Python315/python.exe -P -B -m atlawire whoami --json --token-from-env
+atlawire whoami --json --token-from-env
 ```
 
 `whoami` probes Confluence `/rest/api/user/current`, Jira `/rest/api/2/myself`,
@@ -353,25 +361,25 @@ Use a narrow JQL discovery query. Open the promising issues and read their visib
 comments before drawing conclusions.
 
 ```shell
-C:/Python315/python.exe -P -B -m atlawire jql \
+atlawire jql \
   'project = DEMO AND text ~ "WidgetService" ORDER BY updated DESC' \
   --limit 10 --json --token-from-env
-C:/Python315/python.exe -P -B -m atlawire issue DEMO-42 --token-from-env
-C:/Python315/python.exe -P -B -m atlawire issue DEMO-42 --wiki --token-from-env
-C:/Python315/python.exe -P -B -m atlawire issue-comments DEMO-42 --token-from-env
-C:/Python315/python.exe -P -B -m atlawire issue-remote-links DEMO-42 --token-from-env
-C:/Python315/python.exe -P -B -m atlawire issue-worklogs DEMO-42 --token-from-env
-C:/Python315/python.exe -P -B -m atlawire issue-changelog DEMO-42 --token-from-env
-C:/Python315/python.exe -P -B -m atlawire jira-priorities --token-from-env
-C:/Python315/python.exe -P -B -m atlawire jira-projects --token-from-env
-C:/Python315/python.exe -P -B -m atlawire jira-users ada --limit 10 --token-from-env
-C:/Python315/python.exe -P -B -m atlawire jira-author-comments ada \
+atlawire issue DEMO-42 --token-from-env
+atlawire issue DEMO-42 --wiki --token-from-env
+atlawire issue-comments DEMO-42 --token-from-env
+atlawire issue-remote-links DEMO-42 --token-from-env
+atlawire issue-worklogs DEMO-42 --token-from-env
+atlawire issue-changelog DEMO-42 --token-from-env
+atlawire jira-priorities --token-from-env
+atlawire jira-projects --token-from-env
+atlawire jira-users ada --limit 10 --token-from-env
+atlawire jira-author-comments ada \
   --days 30 --limit 10 --project DEMO --grep TODO --max-issues 20000 \
   --token-from-env
-C:/Python315/python.exe -P -B -m atlawire jira-edit-meta DEMO-42 --token-from-env
-C:/Python315/python.exe -P -B -m atlawire jira-create-meta --project DEMO \
+atlawire jira-edit-meta DEMO-42 --token-from-env
+atlawire jira-create-meta --project DEMO \
   --token-from-env
-C:/Python315/python.exe -P -B -m atlawire jira-transition-fields DEMO-42 \
+atlawire jira-transition-fields DEMO-42 \
   --transition-id 31 --token-from-env
 ```
 
@@ -439,25 +447,25 @@ Use a scoped CQL query, then open candidate pages. Treat titles and snippets as
 leads until the page body confirms them.
 
 ```shell
-C:/Python315/python.exe -P -B -m atlawire cql \
+atlawire cql \
   'space = DEMO AND text ~ "WidgetService"' \
   --limit 10 --json --token-from-env
-C:/Python315/python.exe -P -B -m atlawire page 555 --token-from-env
-C:/Python315/python.exe -P -B -m atlawire page 555 --storage --token-from-env
-C:/Python315/python.exe -P -B -m atlawire children 555 --limit 20 \
+atlawire page 555 --token-from-env
+atlawire page 555 --storage --token-from-env
+atlawire children 555 --limit 20 \
   --json --token-from-env
-C:/Python315/python.exe -P -B -m atlawire page-attachments 555 --start 0 \
+atlawire page-attachments 555 --start 0 \
   --limit 50 --token-from-env
-C:/Python315/python.exe -P -B -m atlawire page-comments 555 --start 0 \
+atlawire page-comments 555 --start 0 \
   --limit 25 --token-from-env
-C:/Python315/python.exe -P -B -m atlawire page-comments 555 --root-only \
+atlawire page-comments 555 --root-only \
   --token-from-env
-C:/Python315/python.exe -P -B -m atlawire page-labels 555 --start 0 \
+atlawire page-labels 555 --start 0 \
   --limit 200 --token-from-env
-C:/Python315/python.exe -P -B -m atlawire page-history 555 --token-from-env
-C:/Python315/python.exe -P -B -m atlawire page-version 555 7 --token-from-env
-C:/Python315/python.exe -P -B -m atlawire page-url 555 --token-from-env
-C:/Python315/python.exe -P -B -m atlawire convert-body \
+atlawire page-history 555 --token-from-env
+atlawire page-version 555 7 --token-from-env
+atlawire page-url 555 --token-from-env
+atlawire convert-body \
   --from-representation storage --to view --token-from-env < page.xhtml
 ```
 
@@ -515,38 +523,38 @@ Scope indexed search to one repository. The search plugin is read-only: AtlaWire
 sends one fixed POST and never mutates content.
 
 ```shell
-C:/Python315/python.exe -P -B -m atlawire search 'WidgetService' \
+atlawire search 'WidgetService' \
   --repo DEMO/widgets --limit 10 --json --token-from-env
-C:/Python315/python.exe -P -B -m atlawire grep-repo DEMO/widgets 'WidgetService' \
+atlawire grep-repo DEMO/widgets 'WidgetService' \
   --at main --glob '*.java' --limit 50 --json --token-from-env
-C:/Python315/python.exe -P -B -m atlawire grep-repo DEMO/widgets --path src \
+atlawire grep-repo DEMO/widgets --path src \
   --json --token-from-env
-C:/Python315/python.exe -P -B -m atlawire pr DEMO/widgets 7 show --token-from-env
-C:/Python315/python.exe -P -B -m atlawire pr DEMO/widgets 7 files \
+atlawire pr DEMO/widgets 7 show --token-from-env
+atlawire pr DEMO/widgets 7 files \
   --json --token-from-env
-C:/Python315/python.exe -P -B -m atlawire pr DEMO/widgets 7 diff \
+atlawire pr DEMO/widgets 7 diff \
   --token-from-env
-C:/Python315/python.exe -P -B -m atlawire pr-diff-complete DEMO/widgets 7 \
+atlawire pr-diff-complete DEMO/widgets 7 \
   --json --token-from-env
-C:/Python315/python.exe -P -B -m atlawire pr-review DEMO/widgets 7 \
+atlawire pr-review DEMO/widgets 7 \
   --json --token-from-env
-C:/Python315/python.exe -P -B -m atlawire pr-merge-status DEMO/widgets 7 \
+atlawire pr-merge-status DEMO/widgets 7 \
   --token-from-env
-C:/Python315/python.exe -P -B -m atlawire tags DEMO/widgets --limit 25 \
+atlawire tags DEMO/widgets --limit 25 \
   --max-pages 100 --json --token-from-env
-C:/Python315/python.exe -P -B -m atlawire tags DEMO/widgets --filter release \
+atlawire tags DEMO/widgets --filter release \
   --order ALPHABETICAL --token-from-env
-C:/Python315/python.exe -P -B -m atlawire tag DEMO/widgets release/next \
+atlawire tag DEMO/widgets release/next \
   --token-from-env
-C:/Python315/python.exe -P -B -m atlawire last-modified DEMO/widgets \
+atlawire last-modified DEMO/widgets \
   --at main --token-from-env
-C:/Python315/python.exe -P -B -m atlawire last-modified DEMO/widgets \
+atlawire last-modified DEMO/widgets \
   src/main/java/demo/WidgetService.java --at main --token-from-env
-C:/Python315/python.exe -P -B -m atlawire scan-extension --ext .py \
+atlawire scan-extension --ext .py \
   --workers 4 --max-pages 50 --json --token-from-env
-C:/Python315/python.exe -P -B -m atlawire attachment-get DEMO/widgets 42 \
+atlawire attachment-get DEMO/widgets 42 \
   --base64 --max-bytes 1048576 --token-from-env
-C:/Python315/python.exe -P -B -m atlawire file DEMO/widgets \
+atlawire file DEMO/widgets \
   src/main/java/demo/WidgetService.java --at 0123456789abcdef0123456789abcdef01234567 \
   --token-from-env
 ```
@@ -635,7 +643,7 @@ BBK-observed; Bitbucket 5.10 core documentation and real-system compatibility
 are unverified, and this is not an executed-verification or parity claim.
 
 The offline suite lives in `tests/` and is run with the installed CPython 3.15:
-`C:/Python315/python.exe -B -m pytest -p no:cacheprovider -q tests`. It never
+`C:/Z/py/.venv/Scripts/python.exe -B -m pytest -p no:cacheprovider -q tests`. It never
 contacts a real instance. Live read-only checks and their gate variables are
 described in [the read-only E2E runbook](LIVE-READ-ONLY.md) and implemented under
 `checks/`; the latest short report is `checks/e2e_param_matrix_report.md`. Passing

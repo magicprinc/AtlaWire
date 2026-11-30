@@ -157,6 +157,7 @@ def test_reviewed_wire_must_match_the_literal_registered_cli(tmp_path):
         "launcher": str(launcher),
         "request_cap": 1,
         "timeout_s": 60,
+        "expected": {"status": 200, "kind": "object"},
         "call": [
             str(launcher),
             "read",
@@ -179,6 +180,7 @@ def test_reviewed_wire_must_match_the_literal_registered_cli(tmp_path):
         case["call"],
         None,
         [case["wire"]],
+        ("https", "jira.example.com", 443),
     )
     case["wire"]["body"]["jql"] = "key = DEMO-2"
 
@@ -217,6 +219,7 @@ def test_a_jira_fallback_case_needs_its_approved_wire(tmp_path):
         "launcher": str(launcher),
         "request_cap": 3,
         "timeout_s": 60,
+        "expected": {"status": 200, "kind": "binary"},
         "call": {
             "kwargs": {
                 "operation_id": "jira.attachment.content",
@@ -242,10 +245,11 @@ def test_a_jira_fallback_case_needs_its_approved_wire(tmp_path):
         "body": None,
     }
 
-    _call, _destination, steps = _FROZEN._command(
+    _call, _destination, steps, origin = _FROZEN._command(
         case, launcher, launcher, tmp_path, base
     )
 
+    assert origin == ("https", "jira.example.com", 443)
     assert [step["path"] for step in steps] == [
         "/rest/api/2/attachment/7/content",
         "/rest/api/2/attachment/7",
@@ -263,6 +267,7 @@ def test_a_saved_context_is_added_to_the_approved_wire(tmp_path):
         "launcher": str(launcher),
         "request_cap": 3,
         "timeout_s": 60,
+        "expected": {"status": 200, "kind": "binary"},
         "call": {
             "kwargs": {
                 "operation_id": "jira.attachment.content",
@@ -286,7 +291,7 @@ def test_a_saved_context_is_added_to_the_approved_wire(tmp_path):
     }
     base = "https://jira.example.com/jira"
 
-    _call, _destination, steps = _FROZEN._command(
+    _call, _destination, steps, origin = _FROZEN._command(
         case, launcher, launcher, tmp_path, base
     )
 
@@ -295,17 +300,17 @@ def test_a_saved_context_is_added_to_the_approved_wire(tmp_path):
         "/jira/rest/api/2/attachment/7",
         "/jira/secure/attachment/7/a.txt",
     ]
-    assert _FROZEN._wire_matches(
-        steps,
-        [
-            ("GET", "/jira/rest/api/2/attachment/7/content", {}, None),
-            ("GET", "/jira/rest/api/2/attachment/7", {}, None),
-            ("GET", "/jira/secure/attachment/7/a.txt", {}, None),
-        ],
-    )
+    recorded = [
+        ("GET", origin, "/jira/rest/api/2/attachment/7/content", {}, None),
+        ("GET", origin, "/jira/rest/api/2/attachment/7", {}, None),
+        ("GET", origin, "/jira/secure/attachment/7/a.txt", {}, None),
+    ]
+    assert _FROZEN._wire_matches(steps, recorded, origin)
+    assert not _FROZEN._wire_matches(steps, recorded[:1], origin)
     assert not _FROZEN._wire_matches(
         steps,
-        [("GET", "/rest/api/2/attachment/7/content", {}, None)],
+        [("GET", ("https", "other.example", 443), *item[2:]) for item in recorded],
+        origin,
     )
 
 
@@ -314,16 +319,27 @@ def test_actual_python_wire_must_match_the_approved_sequence():
         {"method": "GET", "path": "/a", "query": {"start": "1"}, "body": None},
         {"method": "POST", "path": "/b", "query": None, "body": {"jql": "x"}},
     ]
+    origin = ("https", "jira.example.com", 443)
 
     assert _FROZEN._wire_matches(
         expected,
-        [("GET", "/a", {"start": "1"}, None), ("POST", "/b", {}, {"jql": "x"})],
+        [
+            ("GET", origin, "/a", {"start": "1"}, None),
+            ("POST", origin, "/b", {}, {"jql": "x"}),
+        ],
+        origin,
     )
     assert not _FROZEN._wire_matches(
         expected,
-        [("GET", "/a", {"start": "2"}, None), ("POST", "/b", {}, {"jql": "x"})],
+        [
+            ("GET", origin, "/a", {"start": "2"}, None),
+            ("POST", origin, "/b", {}, {"jql": "x"}),
+        ],
+        origin,
     )
-    assert not _FROZEN._wire_matches(expected, [("GET", "/a", {"start": "1"}, None)])
+    assert not _FROZEN._wire_matches(
+        expected, [("GET", origin, "/a", {"start": "1"}, None)], origin
+    )
 
 
 def test_unexpected_nested_values_in_successful_payload_are_not_reported():
@@ -354,18 +370,32 @@ def test_binary_receipt_digest_must_match_even_when_the_file_does(tmp_path):
 def test_the_prepared_request_shows_url_query_and_json_body():
     """The recorder sees what requests sends, not what the caller passed."""
     prepared = requests.Request("GET", "https://jira.example.com/a?extra=1").prepare()
-    method, path, query, body = _FROZEN._request_fingerprint(prepared)
+    method, origin, path, query, body = _FROZEN._request_fingerprint(prepared)
 
-    assert (method, path, query, body) == ("GET", "/a", {"extra": "1"}, None)
+    assert (method, origin, path, query, body) == (
+        "GET",
+        ("https", "jira.example.com", 443),
+        "/a",
+        {"extra": "1"},
+        None,
+    )
     assert not _FROZEN._wire_matches(
         [{"method": "GET", "path": "/a", "query": None, "body": None}],
-        [(method, path, query, body)],
+        [(method, origin, path, query, body)],
+        origin,
     )
 
     posted = requests.Request(
         "POST", "https://jira.example.com/b", json={"jql": "x"}
     ).prepare()
-    assert _FROZEN._request_fingerprint(posted)[3] == {"jql": "x"}
+    assert _FROZEN._request_fingerprint(posted)[4] == {"jql": "x"}
+
+
+def test_absent_and_explicit_null_are_distinct():
+    case = {"expected": {"next": None}}
+
+    assert _FROZEN._projection_complete(case["expected"], {"next": None}) is True
+    assert _FROZEN._projection_complete(case["expected"], {}) is False
 
 
 def test_a_missing_frozen_field_is_not_a_completed_case():

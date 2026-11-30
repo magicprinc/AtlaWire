@@ -8,7 +8,7 @@ import subprocess
 import sys
 from datetime import UTC, datetime
 from pathlib import Path
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 from zipfile import ZipFile
 
 _OS_ENV = {
@@ -132,6 +132,8 @@ def _command(case, cli, python, bundle, product_base):
         described["product"] == case["product"]
         and described["scope"] == "read"
         and (method == "GET" or case["operation"] == "jira.search.post")
+        and case["expected"]["status"] == 200
+        and case["expected"]["kind"] == described["response"]["kind"]
     )
     call = case["call"]
     binary = described["response"]["kind"] == "binary"
@@ -214,7 +216,7 @@ def _command(case, cli, python, bundle, product_base):
         _require(Path(destination).resolve().parent == bundle / "outputs")
     else:
         _require(destination is None)
-    return call, destination, steps
+    return call, destination, steps, _origin(urlsplit(product_base))
 
 
 def _context_relative(step, product_base):
@@ -225,8 +227,6 @@ def _context_relative(step, product_base):
     ``/jira`` must therefore be added before comparison; the empty context
     leaves the step unchanged.
     """
-    from urllib.parse import urlsplit
-
     context = urlsplit(product_base).path.rstrip("/")
     path = step["path"]
     _require(path.startswith(("/rest/", "/secure/attachment/")))
@@ -306,18 +306,36 @@ def _request_fingerprint(request):
             body = json.loads(body)
         except ValueError:
             body = "<unparsed>"
-    return request.method.upper(), parts.path, query, body
+    return (
+        request.method.upper(),
+        _origin(parts),
+        parts.path,
+        query,
+        body,
+    )
 
 
-def _wire_matches(expected, recorded):
-    """True only for the exact approved method/path/query/body sequence."""
+def _origin(parts):
+    default = 443 if parts.scheme == "https" else 80
+    return (parts.scheme, (parts.hostname or "").lower(), parts.port or default)
+
+
+def _wire_matches(expected, recorded, origin):
+    """True only for the exact approved origin/method/path/query/body sequence."""
     if len(expected) != len(recorded):
         return False
-    for step, (method, path, query, body) in zip(expected, recorded, strict=True):
+    for step, (method, actual_origin, path, query, body) in zip(
+        expected, recorded, strict=True
+    ):
         step_query = {
             str(key): str(value) for key, value in (step["query"] or {}).items()
         }
-        if method != step["method"] or path != step["path"] or query != step_query:
+        if (
+            actual_origin != origin
+            or method != step["method"]
+            or path != step["path"]
+            or query != step_query
+        ):
             return False
         if body != step["body"]:
             return False
@@ -384,12 +402,14 @@ def _projection_complete(expected, projected):
             continue
         if key == "sha256" and "size" in expected:
             if (
-                projected.get("sha256") != wanted
-                or projected.get("output_sha256") != wanted
+                "sha256" not in projected
+                or "output_sha256" not in projected
+                or projected["sha256"] != wanted
+                or projected["output_sha256"] != wanted
             ):
                 return False
             continue
-        if projected.get(key) != wanted:
+        if key not in projected or projected[key] != wanted:
             return False
     return True
 
@@ -431,7 +451,7 @@ def main():
         )
         cli, python = _verify_installation(bundle, receipt)
         pair, profile = _saved_target(case, receipt)
-        call, destination, expected_wire = _command(
+        call, destination, expected_wire, origin = _command(
             case, cli, python, bundle, pair.base_url
         )
     except Exception:  # noqa: BLE001 -- no unverified input enters diagnostics
@@ -457,7 +477,7 @@ def main():
         execution = "error"
     wire_match = None
     if recorded is not None:
-        wire_match = _wire_matches(expected_wire, recorded)
+        wire_match = _wire_matches(expected_wire, recorded, origin)
         if not wire_match and execution == "completed":
             execution = "wire_mismatch"
     print(
