@@ -400,6 +400,51 @@ def test_the_prepared_request_shows_url_query_and_json_body():
     assert _FROZEN._request_fingerprint(posted)[4] == {"jql": "x"}
 
 
+def test_compare_identities_require_the_values_array():
+    case = {
+        "operation": "bitbucket.repository.compare-changes",
+        "expected": {"identities": [], "last": True, "next": None},
+    }
+
+    projected, complete = _FROZEN._observed(
+        case, {"isLastPage": True, "nextPageStart": None}, None
+    )
+    assert "identities" not in projected and complete is False
+
+    projected, complete = _FROZEN._observed(
+        case, {"values": [], "isLastPage": True, "nextPageStart": None}, None
+    )
+    assert projected["identities"] == [] and complete is True
+
+
+def test_a_python_row_rejects_a_wall_time_the_transport_cannot_honor(tmp_path):
+    launcher = tmp_path / "python.exe"
+    case = {
+        "operation": "jira.issue.issueidorkey",
+        "product": "jira",
+        "interface": "python",
+        "launcher": str(launcher),
+        "request_cap": 1,
+        "timeout_s": 1,
+        "expected": {"status": 200, "kind": "json"},
+        "call": {
+            "kwargs": {
+                "operation_id": "jira.issue.issueidorkey",
+                "arguments": {"issueIdOrKey": "DEMO-1"},
+            }
+        },
+        "wire": {
+            "method": "GET",
+            "path": "/rest/api/2/issue/DEMO-1",
+            "query": None,
+            "body": None,
+        },
+    }
+
+    with pytest.raises(_FROZEN.PreflightError):
+        _FROZEN._command(case, launcher, launcher, tmp_path, "https://jira.example.com")
+
+
 def test_the_last_compare_page_requires_an_explicit_next_value():
     case = {
         "operation": "bitbucket.repository.compare-changes",

@@ -145,6 +145,10 @@ def _command(case, cli, python, bundle, product_base):
         else 1
     )
     _require(case["request_cap"] == cap and 1 <= case["timeout_s"] <= 120)
+    if case["interface"] == "python":
+        # The in-process reader cannot interrupt a blocking 30 s transport read;
+        # the documented outer supervisor enforces the row's wall time.
+        _require(case["timeout_s"] >= 30)
     if case["interface"] == "cli":
         flags = call[3::2]
         _require(
@@ -381,12 +385,13 @@ def _observed(case, payload, destination):
     if "status_id" in expected:
         observed["status_id"] = payload.get("fields", {}).get("status", {}).get("id")
     if "identities" in expected:
-        observed["identities"] = [
-            row.get("id")
-            if case["operation"].endswith("commits")
-            else row.get("path", {}).get("toString")
-            for row in payload.get("values", [])
-        ]
+        if "values" in payload:
+            observed["identities"] = [
+                row.get("id")
+                if case["operation"].endswith("commits")
+                else row.get("path", {}).get("toString")
+                for row in payload["values"]
+            ]
         if "isLastPage" in payload:
             observed["last"] = payload["isLastPage"]
         if "nextPageStart" in payload:
