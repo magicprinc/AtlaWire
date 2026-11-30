@@ -79,14 +79,8 @@ def main() -> int:
         broad = []
         for label, path in (("directory", root), ("file", saved)):
             for rule in _rules(path):
-                if (
-                    rule["type"] == "Allow"
-                    and rule["sid"] in BROAD_SIDS
-                    and any(
-                        word in rule["rights"]
-                        for word in ("Write", "Modify", "FullControl")
-                    )
-                ):
+                if rule["type"] == "Allow" and rule["sid"] in BROAD_SIDS:
+                    # Read access to a credential file is also disclosure.
                     broad.append(f"{label}: {rule['sid']} {rule['rights']}")
         probe = root / "write-probe"
         probe.write_bytes(b"ok")

@@ -18,6 +18,7 @@ from hashlib import sha256
 from pathlib import Path
 
 import pytest
+import requests
 from click.testing import CliRunner
 from test_spec_transport_safety import server as transport_server
 
@@ -333,6 +334,38 @@ def test_unexpected_nested_values_in_successful_payload_are_not_reported():
 
     assert projected == {"keys": "<mismatch>", "startAt": 0}
     assert complete is False
+
+
+def test_binary_receipt_digest_must_match_even_when_the_file_does(tmp_path):
+    """Correct bytes cannot hide a receipt that omits or misreports SHA-256."""
+    destination = tmp_path / "attachment.bin"
+    destination.write_bytes(b"x")
+    expected_digest = sha256(b"x").hexdigest()
+    case = {"expected": {"size": 1, "sha256": expected_digest}}
+    payload = {"bytes": 1, "sha256": "0" * 64, "path": str(destination)}
+
+    projected, complete = _FROZEN._observed(case, payload, str(destination))
+
+    assert projected["sha256"] == "<mismatch>"
+    assert projected["output_sha256"] == expected_digest
+    assert complete is False
+
+
+def test_the_prepared_request_shows_url_query_and_json_body():
+    """The recorder sees what requests sends, not what the caller passed."""
+    prepared = requests.Request("GET", "https://jira.example.com/a?extra=1").prepare()
+    method, path, query, body = _FROZEN._request_fingerprint(prepared)
+
+    assert (method, path, query, body) == ("GET", "/a", {"extra": "1"}, None)
+    assert not _FROZEN._wire_matches(
+        [{"method": "GET", "path": "/a", "query": None, "body": None}],
+        [(method, path, query, body)],
+    )
+
+    posted = requests.Request(
+        "POST", "https://jira.example.com/b", json={"jql": "x"}
+    ).prepare()
+    assert _FROZEN._request_fingerprint(posted)[3] == {"jql": "x"}
 
 
 def test_a_missing_frozen_field_is_not_a_completed_case():

@@ -264,8 +264,6 @@ def _run(case, call, destination, pair, env):
         if document.get("ok") is not True:
             return result.returncode, None, None
         return result.returncode, document["data"], None
-    from urllib.parse import urlsplit
-
     import requests
 
     from atlawire import read_operation
@@ -275,28 +273,40 @@ def _run(case, call, destination, pair, env):
     operation_id = kwargs.pop("operation_id")
     reader = read_binary if destination is not None else read_operation
     recorded = []
-    original = requests.Session.request
+    original = requests.Session.send
 
-    def recording_request(session, method, url, *args, **options):
-        parts = urlsplit(url)
-        body = options.get("data")
-        if body is not None:
-            try:
-                body = json.loads(body)
-            except TypeError, ValueError:
-                body = "<unparsed>"
-        query = {
-            str(key): str(value) for key, value in (options.get("params") or {}).items()
-        }
-        recorded.append((method.upper(), parts.path, query, body))
-        return original(session, method, url, *args, **options)
+    def recording_send(session, request, **options):
+        recorded.append(_request_fingerprint(request))
+        return original(session, request, **options)
 
-    requests.Session.request = recording_request
+    requests.Session.send = recording_send
     try:
         payload = reader(operation_id, pair.base_url, token=pair.token, **kwargs)
     finally:
-        requests.Session.request = original
+        requests.Session.send = original
     return 0, payload, recorded
+
+
+def _request_fingerprint(request):
+    """Fingerprint a prepared request: effective URL, query and body.
+
+    Recording ``Session.request`` arguments can miss a query embedded in the
+    URL or a body passed as ``json=``; the prepared request is the wire target.
+    """
+    from urllib.parse import parse_qs, urlsplit
+
+    parts = urlsplit(request.url)
+    values = parse_qs(parts.query, keep_blank_values=True)
+    query = {key: item[0] if len(item) == 1 else item for key, item in values.items()}
+    body = request.body
+    if isinstance(body, (bytes, bytearray)):
+        body = body.decode("utf-8", "replace")
+    if isinstance(body, str):
+        try:
+            body = json.loads(body)
+        except ValueError:
+            body = "<unparsed>"
+    return request.method.upper(), parts.path, query, body
 
 
 def _wire_matches(expected, recorded):
@@ -364,12 +374,22 @@ def _observed(case, payload, destination):
 
 
 def _projection_complete(expected, projected):
-    """True only when every frozen field was observed and matched."""
+    """True only when every frozen field was observed and matched.
+
+    A binary row needs both the receipt digest and the digest of the published
+    file; correct bytes cannot mask a receipt that omits or misreports SHA-256.
+    """
     for key, wanted in expected.items():
         if key in {"status", "kind"}:
             continue
-        actual_key = "output_sha256" if key == "sha256" and "size" in expected else key
-        if projected.get(actual_key) != wanted:
+        if key == "sha256" and "size" in expected:
+            if (
+                projected.get("sha256") != wanted
+                or projected.get("output_sha256") != wanted
+            ):
+                return False
+            continue
+        if projected.get(key) != wanted:
             return False
     return True
 

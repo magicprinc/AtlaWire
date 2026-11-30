@@ -39,10 +39,14 @@ advertised by Jira returned 200, size matching metadata, and a digest.
 
 `jira.attachment.content` now keeps its ID, arguments, receipt and direct
 behavior. Only after a 404 it reads the attachment metadata once and requires
-a positive size plus one identity signal: a returned `id` when present,
-otherwise a same-origin `self` link whose full path is exactly
+a non-negative integer size plus one identity signal: a returned `id` when
+present, otherwise a same-origin `self` link whose full path is exactly
 `<context>/rest/api/2/attachment/{id}`. Jira 8.22 omits `id`, so a link for the
-same host but another deployment context is refused. It then downloads the
+same host but another deployment context is refused. Zero-byte attachments are
+accepted; the size is a field check, not a byte-integrity guarantee. The
+acceptance digest is the content oracle. A 404 status is authoritative once
+headers arrive, so an interrupted diagnostic body does not suppress the
+fallback; the loopback test pins that behavior. It then downloads the
 advertised path after re-deriving it against the saved scheme/host/port,
 context and `/secure/attachment/{same id}/` prefix with one decoded-safe
 filename segment. Generic route access is unchanged. 401/403, redirects,
