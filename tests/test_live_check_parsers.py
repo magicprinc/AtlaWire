@@ -255,6 +255,7 @@ def test_a_jira_fallback_case_needs_its_approved_wire(tmp_path):
         "/rest/api/2/attachment/7",
         "/secure/attachment/7/a.txt",
     ]
+    assert [step["status"] for step in steps] == [404, 200, 200]
 
 
 def test_a_saved_context_is_added_to_the_approved_wire(tmp_path):
@@ -301,7 +302,7 @@ def test_a_saved_context_is_added_to_the_approved_wire(tmp_path):
         "/jira/secure/attachment/7/a.txt",
     ]
     recorded = [
-        ("GET", origin, "/jira/rest/api/2/attachment/7/content", {}, None, 200),
+        ("GET", origin, "/jira/rest/api/2/attachment/7/content", {}, None, 404),
         ("GET", origin, "/jira/rest/api/2/attachment/7", {}, None, 200),
         ("GET", origin, "/jira/secure/attachment/7/a.txt", {}, None, 200),
     ]

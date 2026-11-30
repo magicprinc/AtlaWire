@@ -178,7 +178,10 @@ def _command(case, cli, python, bundle, product_base):
         query, body = options.get("query"), options.get("body")
         destination = options.get("destination")
     _require(case["wire"] == _wire(described, arguments, query, body))
-    steps = [{**_context_relative(case["wire"], product_base), "status": 200}]
+    primary_status = 404 if compatibility else 200
+    steps = [
+        {**_context_relative(case["wire"], product_base), "status": primary_status}
+    ]
     if compatibility:
         # The fallback is a second approved HTTP request; a case that omits its
         # expected path cannot prove which file the server advertised.
