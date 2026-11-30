@@ -10,6 +10,20 @@ installation is from this checkout or from a wheel built here. The entries below
 the read-only surface: the initial command batch, the agent-facing batch (commits
 `2960a43..a4efee1`), and everything added up to `v0.9.1`.
 
+## [0.9.18] - 2026-11-30
+
+### Fixed
+
+- Invalid UTF-8 in a ZIP central-directory member name now raises one bounded
+  archive error; the decoder previously escaped as `UnicodeDecodeError`.
+- The acceptance runner requires `values` to be a list of compare rows and
+  compares prepared JSON bodies by type, so `false` cannot equal `0`.
+
+### Changed
+
+- The documented Python-row supervisor captures child output and publishes
+  exactly one receipt; a timeout discards a partial success line.
+
 ## [0.9.17] - 2026-11-30
 
 ### Fixed

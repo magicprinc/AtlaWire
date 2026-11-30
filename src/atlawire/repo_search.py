@@ -805,7 +805,8 @@ def _scan_archive(
     byte_capped = False
     try:
         archive = zipfile.ZipFile(io.BytesIO(data))
-    except zipfile.BadZipFile:
+    except zipfile.BadZipFile, UnicodeDecodeError:
+        # A UTF-8-flagged member name is decoded while the directory is read.
         raise AtlaWireError("Expected a zip repository archive.") from None
     with archive:
         for info in archive.infolist():

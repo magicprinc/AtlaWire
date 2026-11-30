@@ -234,6 +234,29 @@ def _corrupt_local_name(data, name):
     return bytes(corrupted)
 
 
+def _corrupt_central_name(data, name):
+    """Make the central-directory UTF-8 name undecodable at construction."""
+    encoded = name.encode("utf-8")
+    offset = data.find(b"PK\x01\x02")
+    while offset != -1:
+        length = struct.unpack_from("<H", data, offset + 28)[0]
+        if data[offset + 46 : offset + 46 + length] == encoded:
+            corrupted = bytearray(data)
+            corrupted[offset + 46] = 0xFF
+            return bytes(corrupted)
+        offset = data.find(b"PK\x01\x02", offset + 4)
+    raise AssertionError("central directory entry not found")
+
+
+def test_an_undecodable_central_zip_name_is_a_bounded_error(server):
+    state, base = server
+    data = _zip({"src/A.java": "needle\n", "Caf\u00e9.java": "needle\n"})
+    state.archive_bytes = _corrupt_central_name(data, "Caf\u00e9.java")
+
+    with pytest.raises(AtlaWireError, match="zip repository archive"):
+        _search(base, fetch="archive")
+
+
 def test_an_undecodable_local_zip_name_is_a_bounded_error(server):
     state, base = server
     data = _zip({"src/A.java": "needle\n", "Caf\u00e9.java": "needle\n"})
@@ -279,6 +302,35 @@ def test_repo_search_cli_reports_a_deflate_error_without_a_traceback(server):
 
     assert result.exit_code == 1
     assert "unreadable entry" in result.output
+    assert "Traceback" not in result.output
+
+
+def test_repo_search_cli_reports_a_central_name_error_without_a_traceback(server):
+    state, base = server
+    data = _zip({"src/A.java": "needle\n", "Caf\u00e9.java": "needle\n"})
+    state.archive_bytes = _corrupt_central_name(data, "Caf\u00e9.java")
+
+    result = CliRunner().invoke(
+        cli,
+        [
+            "repo-search",
+            "needle",
+            "--project",
+            "PRJ",
+            "--engine",
+            "bytes",
+            "--fetch",
+            "archive",
+            "--base-url",
+            base,
+            "--token-from-env",
+            "--allow-http-loopback",
+        ],
+        env={"ATLAWIRE_BITBUCKET_URL": base, "ATLAWIRE_BITBUCKET_TOKEN": TOKEN},
+    )
+
+    assert result.exit_code == 1
+    assert "zip repository archive" in result.output
     assert "Traceback" not in result.output
 
 
