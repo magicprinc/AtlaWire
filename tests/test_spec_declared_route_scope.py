@@ -19,7 +19,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import pytest
 from click.testing import CliRunner
 
-from atlawire import sdk
+from atlawire import operations, sdk
 from atlawire.cli import cli
 from atlawire.http import AtlaWireError
 from atlawire.operations import (
@@ -338,6 +338,83 @@ def test_a_generic_post_body_must_match_the_selected_operation(server):
     assert payload == {"ok": True}
     assert httpd.calls == ["/rest/api/2/search"]
     assert json.loads(httpd.bodies[0]) == {"jql": "key = DEMO-1"}
+
+
+def test_the_documented_jira_search_post_fields_reach_the_wire(server):
+    """WADL documents `fields` and `validateQuery`; every entry point sends them."""
+    httpd, base = server
+    body = {
+        "jql": "key = DEMO-1",
+        "fields": ["summary", "customfield_10001"],
+        "validateQuery": True,
+    }
+
+    assert sdk.request_json(
+        "jira",
+        base,
+        "/rest/api/2/search",
+        method="POST",
+        token=TOKEN,
+        body=body,
+        allow_http_loopback=True,
+    ) == {"ok": True}
+    operations.read_operation(
+        "jira.search.post",
+        base,
+        token=TOKEN,
+        arguments={},
+        body=body,
+        allow_http_loopback=True,
+    )
+    result = _invoke(
+        "jira",
+        [
+            "api-request",
+            "jira",
+            "POST",
+            "/rest/api/2/search",
+            "--body",
+            json.dumps(body),
+        ],
+        base,
+    )
+    assert result.exit_code == 0, result.output
+    named = _invoke(
+        "jira",
+        ["read", "jira.search.post", "--params", "{}", "--body", json.dumps(body)],
+        base,
+    )
+    assert named.exit_code == 0, named.output
+
+    assert [json.loads(payload) for payload in httpd.bodies] == [body] * 4
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"jql": "key = DEMO-1", "fields": "summary"},
+        {"jql": "key = DEMO-1", "fields": []},
+        {"jql": "key = DEMO-1", "fields": ["sum mary"]},
+        {"jql": "key = DEMO-1", "validateQuery": "true"},
+        {"jql": "key = DEMO-1", "unknownField": 1},
+    ],
+)
+def test_a_malformed_search_field_is_refused_locally(server, body):
+    """A documented name does not relax its type, and unknown names stay refused."""
+    httpd, base = server
+
+    with pytest.raises(AtlaWireError) as refused:
+        sdk.request_json(
+            "jira",
+            base,
+            "/rest/api/2/search",
+            method="POST",
+            token=TOKEN,
+            body=body,
+            allow_http_loopback=True,
+        )
+    assert refused.value.category == "validation"
+    assert httpd.bodies == []
 
 
 def test_api_request_refuses_an_undeclared_body_before_the_request(server):

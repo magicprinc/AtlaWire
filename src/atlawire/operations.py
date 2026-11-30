@@ -98,7 +98,7 @@ class OperationShapeError(AtlaWireError):
 type ResponseKind = Literal["object", "array", "json", "binary"]
 type FieldKind = Literal["string", "integer", "boolean", "object"]
 type QueryKind = Literal["string", "integer"]
-type BodyKind = Literal["string", "integer", "integer_array"]
+type BodyKind = Literal["string", "integer", "integer_array", "string_array", "boolean"]
 
 _UNKNOWN_ID = "Unknown operation ID."
 _INVALID_ARGUMENTS = "Expected a mapping of registered path arguments."
@@ -115,6 +115,10 @@ _UNSAFE_QUERY_TEXT = re.compile(r"[\x00-\x20\x7f-\x9f]")
 _UNSAFE_QUERY_CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f]")
 _MAX_ARGUMENT_LENGTH = 255
 _MAX_WORKLOG_IDS = 1000
+# Jira search accepts at most 200 field names in one body; a name is a JQL field
+# id such as `summary`, `customfield_10001`, `*all` or `-description`.
+_MAX_FIELD_NAMES = 200
+_FIELD_NAME = re.compile(r"[A-Za-z0-9_.*-]+")
 BINARY_MAX_BYTES = 32 * 1024 * 1024
 _BINARY_TARGET = "This operation writes a file; pass an explicit destination."
 _NOT_BINARY = "This operation is not a binary read."
@@ -601,6 +605,18 @@ _OPERATIONS: dict[str, _Operation] = {
                     False,
                     "Requested page size; the server may apply a lower limit.",
                     maximum=_MAX_QUERY_INTEGER,
+                ),
+                _BodyField(
+                    "fields",
+                    "string_array",
+                    False,
+                    "Issue field names to return, such as summary or customfield_10001.",
+                ),
+                _BodyField(
+                    "validateQuery",
+                    "boolean",
+                    False,
+                    "Ask Jira to validate the JQL before answering.",
                 ),
             ),
         ),
@@ -2371,6 +2387,20 @@ def _validated_body(
                     for item in value
                 )
             ):
+                raise _invalid(_INVALID_BODY, operation)
+        elif field.kind == "string_array":
+            if (
+                not isinstance(value, list)
+                or not value
+                or len(value) > _MAX_FIELD_NAMES
+                or any(
+                    not isinstance(item, str) or _FIELD_NAME.fullmatch(item) is None
+                    for item in value
+                )
+            ):
+                raise _invalid(_INVALID_BODY, operation)
+        elif field.kind == "boolean":
+            if not isinstance(value, bool):
                 raise _invalid(_INVALID_BODY, operation)
         elif (
             not isinstance(value, str)
