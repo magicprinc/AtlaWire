@@ -350,6 +350,31 @@ def test_the_byte_budget_keeps_rows_found_before_the_cut(server, monkeypatch):
     assert result["budget"]["exhausted"] is True
 
 
+@pytest.mark.parametrize("workers", [1, 2])
+@pytest.mark.parametrize("fetch", ["files", "archive"])
+@pytest.mark.parametrize("cap", [850, 1200])
+def test_file_and_archive_accounting_is_shared_after_reading(
+    server, monkeypatch, fetch, workers, cap
+):
+    state, base = server
+    text = "needle\n" + "x" * 593
+    for name in ("alpha", "beta"):
+        monkeypatch.setitem(FILES, name, {"src/Probe.java": text})
+
+    result = _search(base, fetch=fetch, workers=workers, max_bytes=cap)
+
+    accepted = cap // 600
+    assert result["budget"]["bytes"] == 600 * accepted
+    assert result["budget"]["exhausted"] is (accepted == 1)
+    assert result["complete"] is (accepted == 2)
+    assert result["files_scanned"] == len(result["rows"]) == accepted
+    route = "/archive" if fetch == "archive" else "/raw/src/Probe.java"
+    assert sorted(call for call in state.calls if call.endswith(route)) == [
+        f"{PREFIX}/alpha{route}",
+        f"{PREFIX}/beta{route}",
+    ]
+
+
 def test_the_hard_row_cap_detects_more_matches_in_one_file(server, monkeypatch):
     """An exact 1000-row page must not hide a 1001st match in the same file."""
     _state, base = server

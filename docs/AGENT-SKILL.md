@@ -60,6 +60,10 @@ AtlaWire — read-only CLI к Jira, Confluence, Bitbucket. Никаких зап
 | Проверить доступ | `atlawire whoami --json` (алиас `atlawire selftest --json`) | по записи на продукт; exit 0 только если все три `ok: true`, иначе 1 |
 | Что делать при обрезке | смотри `truncated`, `complete`, `total`, `status` в JSON | `truncated=true` / `complete=false` значит «могло быть больше»: сузь запрос, подними `--limit`/`--max-pages`, для постраничных команд передай следующий `--start`; короткий список без признака обрезки не доказывает полноту |
 
+В `repo-search --engine bytes` параметр `--max-bytes` ограничивает `budget.bytes`
+для всех `--workers` вместе. Счётчик обновляется после чтения; из него нельзя
+вывести объём скачивания, распаковки или пик использования памяти.
+
 ## Как вызвать любую операцию из реестра
 
 `atlawire operations` перечисляет все ID без сети. Для каждого ID

@@ -83,8 +83,12 @@ LIMITATIONS: tuple[str, ...] = (
         "branches are not searched."
     ),
     (
-        "The archive engine rejects absolute, parent-relative or directory entries "
-        "and caps each entry and the total decompressed size."
+        "Archive fetch skips directory entries, rejects unsafe file paths, and "
+        "applies a separate size check to each archive response and entry."
+    ),
+    (
+        "The shared byte budget accounts for accepted file or entry bytes after "
+        "reading. It is not a bound on network traffic, decompression, or memory."
     ),
     (
         "A capped result reports truncated/complete; reaching a limit never proves "
@@ -199,10 +203,14 @@ def search_repositories(
     ``max_files`` entries, and unsafe names (absolute, parent-relative,
     backslash, directory) are rejected.
 
-    ``max_bytes`` is one cap for the whole call, not per repository: decoded
-    file or archive-entry bytes are charged to a shared counter, a file that
-    would cross the cap is not counted and ends its walk, and the result then
-    reports ``truncated``/``exhausted``. Parallel workers share that counter.
+    ``max_bytes`` caps ``budget["bytes"]`` across the call. Workers charge a
+    shared counter after reading a file or decompressing a selected ZIP entry.
+    A charge beyond the remaining budget ends that repository's scan and reports
+    ``truncated``/``exhausted``. Other repositories can still use remaining space.
+    This is not a transfer, decompression, or peak-memory limit. Files mode keeps
+    the raw-text reader's separate 1 MiB decoded limit and rejects non-text.
+    Archive mode separately rejects an archive response or entry larger than
+    ``max_bytes``; non-UTF-8 entries that fit are charged and skipped.
 
     ``workers`` above 1 runs repositories in parallel; each worker owns its own
     session, and results merge in repository order so output stays

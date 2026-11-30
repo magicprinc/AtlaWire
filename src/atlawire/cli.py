@@ -2149,9 +2149,9 @@ def repo_search_command(
     with one zip per repository. ``--engine auto`` uses index only when the
     query has no regex metacharacters and no glob filter is given.
 
-    ``--max-repos``, ``--max-files``, ``--max-bytes`` and ``--timeout`` bound
-    the bytes engine; ``--max-bytes`` is one cap for the whole call, and a file
-    that would cross it is not counted. The index engine is bounded by
+    ``--max-bytes`` caps reported file/entry bytes across all workers after
+    reading. It is not a download, decompression, or memory limit. An archive
+    response or entry over that limit fails the call. The index engine is bounded by
     ``--limit`` only and cannot apply ``--path-glob`` or ``--case-sensitive``,
     so ``--engine auto`` sends those to bytes and an explicit index request is
     refused. A capped result carries ``status``/``truncated``/``complete``; a
