@@ -10,6 +10,21 @@ installation is from this checkout or from a wheel built here. The entries below
 the read-only surface: the initial command batch, the agent-facing batch (commits
 `2960a43..a4efee1`), and everything added up to `v0.9.1`.
 
+## [0.9.16] - 2026-11-30
+
+### Fixed
+
+- A reserved DEFLATE block in a repository archive entry now raises one bounded
+  error instead of a `zlib.error` traceback. The CLI regression covers a valid
+  first member followed by a corrupt deflated second member.
+
+### Changed
+
+- The acceptance runner records the actual HTTP status and requires it to be
+  200, and it no longer turns an absent `nextPageStart` into an explicit null.
+  A terminal compare page with the right identities but no cursor now fails the
+  frozen-field check.
+
 ## [0.9.15] - 2026-11-30
 
 ### Fixed

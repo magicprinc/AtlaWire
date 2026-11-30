@@ -14,7 +14,7 @@ not replace opening the underlying issue, page, or file as evidence.
 
 ## Status and verified scope
 
-- `0.9.15` is the Windows local release candidate. See the
+- `0.9.16` is the Windows local release candidate. See the
   [changelog](CHANGELOG.md) and [delivery plan](.development/atlawire-delivery/PLAN.md)
   for changes and acceptance status.
 - 92 visible read-only commands (`atlawire --catalog`) and 317 registered read

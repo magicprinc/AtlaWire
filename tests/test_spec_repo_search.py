@@ -2,14 +2,17 @@
 
 import io
 import json
+import struct
 import threading
 import zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit
 
 import pytest
+from click.testing import CliRunner
 
 from atlawire import repo_scan, repo_search
+from atlawire.cli import cli
 from atlawire.http import AtlaWireError
 from atlawire.repo_search import search_repositories
 
@@ -192,8 +195,6 @@ def test_archive_fetch_uses_one_request_per_repository(server):
 
 def _corrupt_entry(data, name):
     """Flip one byte of a stored entry so its CRC no longer matches."""
-    import struct
-
     with zipfile.ZipFile(io.BytesIO(data)) as archive:
         info = archive.getinfo(name)
     name_length = struct.unpack_from("<H", data, info.header_offset + 26)[0]
@@ -202,6 +203,65 @@ def _corrupt_entry(data, name):
     corrupted = bytearray(data)
     corrupted[start] ^= 0xFF
     return bytes(corrupted)
+
+
+def _deflated_zip(entries):
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
+        for name, text in entries.items():
+            archive.writestr(name, text)
+    return buffer.getvalue()
+
+
+def _reserved_deflate(data, name):
+    """Mark the first DEFLATE block of an entry with the reserved type."""
+    with zipfile.ZipFile(io.BytesIO(data)) as archive:
+        info = archive.getinfo(name)
+    name_length = struct.unpack_from("<H", data, info.header_offset + 26)[0]
+    extra_length = struct.unpack_from("<H", data, info.header_offset + 28)[0]
+    start = info.header_offset + 30 + name_length + extra_length
+    corrupted = bytearray(data)
+    corrupted[start] = (corrupted[start] & 0xF8) | 0x07
+    return bytes(corrupted)
+
+
+def test_a_deflate_error_in_an_archive_entry_is_bounded(server):
+    """A reserved DEFLATE block raises zlib.error before the CRC check."""
+    state, base = server
+    data = _deflated_zip({"src/A.java": "needle\n", "src/B.java": "needle\n"})
+    state.archive_bytes = _reserved_deflate(data, "src/B.java")
+
+    with pytest.raises(AtlaWireError, match="unreadable entry"):
+        _search(base, fetch="archive")
+
+
+def test_repo_search_cli_reports_a_deflate_error_without_a_traceback(server):
+    state, base = server
+    data = _deflated_zip({"src/A.java": "needle\n", "src/B.java": "needle\n"})
+    state.archive_bytes = _reserved_deflate(data, "src/B.java")
+
+    result = CliRunner().invoke(
+        cli,
+        [
+            "repo-search",
+            "needle",
+            "--project",
+            "PRJ",
+            "--engine",
+            "bytes",
+            "--fetch",
+            "archive",
+            "--base-url",
+            base,
+            "--token-from-env",
+            "--allow-http-loopback",
+        ],
+        env={"ATLAWIRE_BITBUCKET_URL": base, "ATLAWIRE_BITBUCKET_TOKEN": TOKEN},
+    )
+
+    assert result.exit_code == 1
+    assert "unreadable entry" in result.output
+    assert "Traceback" not in result.output
 
 
 def test_a_corrupt_archive_entry_is_a_bounded_error(server):

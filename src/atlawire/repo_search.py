@@ -21,6 +21,7 @@ import fnmatch
 import io
 import re
 import zipfile
+import zlib
 from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from math import isfinite
@@ -822,7 +823,13 @@ def _scan_archive(
             try:
                 with archive.open(info) as stream:
                     raw = stream.read(max_bytes + 1)
-            except zipfile.BadZipFile, OSError, RuntimeError, NotImplementedError:
+            except (
+                zipfile.BadZipFile,
+                zlib.error,
+                OSError,
+                RuntimeError,
+                NotImplementedError,
+            ):
                 # A corrupt entry, unsupported compression or truncated member
                 # is a bounded archive failure, not a traceback at the CLI.
                 raise AtlaWireError(
