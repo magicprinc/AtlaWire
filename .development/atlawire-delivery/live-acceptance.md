@@ -1,20 +1,21 @@
-# Live tester handoff for AtlaWire 0.9.13
+# Live tester handoff for AtlaWire 0.9.15
 
-Status: **candidate only; live execution is blocked pending the signed-off
-preflight below.** The tester executes approved rows and records observations.
-The maintainer reconciles the log against independent evidence and owns defect
-triage and changes.
+Status: **0.9.15 delivered: live acceptance 40/40, local deployment verified,
+and the offline/installed gates green.** A later rerun still requires the
+signed-off preflight below. The tester executes approved rows and records
+observations; the maintainer reconciles the log against independent evidence
+and owns defect triage.
 
 ## Candidate and fixture evidence
 
 | Input | Value |
 |---|---|
-| Wheel source | `5c5cda0`; Windows CPython 3.14.10, uv 0.13.10 |
-| Wheel file | `atlawire-0.9.14-py3-none-any.whl` |
-| Wheel SHA-256 | `9544efea3aa75c68df10f6cd07450610a296bef8f89b515672a27d75599054cb` |
-| Exported runtime lock SHA-256 | `b6eff6b1e4cf0e58472e113f7211049cec0e6d9ae6473f3e916e0b3bc4567eff` |
-| Bound case sheet SHA-256 | `f35cb8a8a9561ce8da6b094746ca369117e9446d112fb595ed143a5d4b29c4ed` |
-| Local preflight record SHA-256 | `ea8f93353094acd0468c59437ac56494df48bd45bb9015fa0b56c6ec264865c0` |
+| Wheel source | `5d76cd6`; Windows CPython 3.14.10, uv 0.13.10 |
+| Wheel file | `atlawire-0.9.15-py3-none-any.whl` |
+| Wheel SHA-256 | `186da2fc0961971de0462a83347764cdeae336d85c34f9287501f247b012a907` |
+| Exported runtime lock SHA-256 | `4e7e5d091950847017c4cfeea9303a87b493f77c6040bdd80d9ab320dc4dea1b` |
+| Bound case sheet SHA-256 | `a261a26bcc2169a903dc5985dc25c063245e52b1e3f4873b32cbc65d69be0f4b` |
+| Local preflight record SHA-256 | `01ec448509c49df2dbb9fcea5b3f31f4dbb85f4841c71d17ac47ea8e68b3e50a` |
 | Installed launchers | `installed/Scripts/atlawire.exe` and `installed/Scripts/python.exe` relative to the candidate directory |
 | Deployment observations | Jira Server 8.22.2; Bitbucket Server 5.10.0; Confluence deployment version unobserved; 6.6.0 is a reference only |
 
@@ -188,6 +189,12 @@ JQL 2/10 and CQL 20/10 requests respectively (BBK/AtlaWire), including BBK's
 specified ordered synthetic identities. This is installed parity preflight
 evidence and does not admit a live differential row.
 
+The five reviewed nodes were also run live on the real deployment on 0.9.14:
+JQL keys, CQL content IDs, indexed-search identities and one-file pinned grep
+matched exactly; the author-comments node was inconclusive because the reused
+fixture had no matching comment in both tools. The 0.9.15 product change is the
+archive-entry boundary and transport product context, outside those nodes.
+
 ## Detailed evidence and reconciliation
 
 Supply one local JSONL row per case, including blocked ones. Record:
@@ -225,8 +232,8 @@ Detailed per-check logs are local under `checks/test-results/` for this run;
 they name an internal fixture, so they are not committed. This section is the
 sanitized tracked summary.
 
-- Source suite: 1408 passed and two POSIX permission skips (510.01 s) on
-  CPython 3.14.10 with the installed 0.9.14 metadata visible. The skips are the
+- Source suite: 1412 passed and two POSIX permission skips (507.76 s) on
+  CPython 3.14.10 with the installed 0.9.15 metadata visible. The skips are the
   documented POSIX credential-permission cases. A synthetic profile under the
   user's home had no broad read or write grant, was owned by the current user
   and remained writable; this is not a deployment-wide ACL audit.
@@ -244,23 +251,22 @@ sanitized tracked summary.
 - BBK/AtlaWire parity: both actual pinned launchers matched exact ordered
   JQL/CQL identities; the worst case was 2/10 and 20/10 requests, including
   BBK's Basic-auth fallback.
-- Live fix replay on 0.9.14: CLI and Python downloaded 603,507 identical bytes
+- Live fix replay on 0.9.15: CLI and Python downloaded 603,507 identical bytes
   with the independently recorded SHA-256; an instrumented Python run observed
   exactly three GETs (content 404, metadata, advertised file). No write and no
   redirect. The earlier 0.9.12 attempt failed because Jira metadata omits `id`;
   the committed rule accepts a same-origin `self` link and the failure remains
   in the local log.
-- Live acceptance on 0.9.14: **40/40** registered rows completed through CLI and
+- Live acceptance on 0.9.15: **40/40** registered rows completed through CLI and
   Python, with no missing or mismatched frozen field. The run was alone, bound
-  to preflight `ea8f9335…`; Jira issue/JQL/comment/attachment, Confluence
+  to preflight `01ec4485…`; Jira issue/JQL/comment/attachment, Confluence
   page/CQL/attachment metadata and Bitbucket PR/compare/raw are covered.
 - Agent workflows: **30/30** documented CLI/Python tasks passed, including
   whoami, issue and page reads, CQL, spaces, projects/repos, file, blame,
   commits, PR files/diff, indexed search and pinned grep.
-- Local agent deployment: the 0.9.14 wheel replaced editable 0.9.10 in
+- Local agent deployment: the 0.9.15 wheel replaced 0.9.14 in
   `C:/Z/py/.venv`, whose `Scripts` directory is on PATH. `atlawire --version`
-  reports 0.9.14; `whoami` passed for all three products and a known JQL
-  returned the expected row from an external directory. Dependencies were
+  reports 0.9.15; `whoami` passed for all three products. Dependencies were
   unchanged; rollback is in [LOCAL-DEPLOY.md](LOCAL-DEPLOY.md).
 - Ruff, Pyright, offline lock freshness, six generated-surface checks and the
   static registry audit passed. No hosted GitHub Actions run was observed; the
