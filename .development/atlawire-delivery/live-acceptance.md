@@ -13,8 +13,8 @@ triage and changes.
 | Wheel file | `atlawire-0.9.13-py3-none-any.whl` |
 | Wheel SHA-256 | `424b705c2665876d47e87b60057fc2f67048857d03139e66e10c1d9fe33636eb` |
 | Exported runtime lock SHA-256 | `68d7c952ce144909585f5d0dab6f45fdafbd77e3f2347923bc404005b32303e1` |
-| Bound case sheet SHA-256 | `f84b619c64474319ea517ba6554f34173b0019a4a2ef6c39f121c9b841768443` |
-| Local preflight record SHA-256 | `3010eef48337ab290c90c61b5d9fbb5958d14bab858868164426c08a2e071ab7` |
+| Bound case sheet SHA-256 | `5ccab5158590f7d37261e272de3bdbbd1ba398f567f74d15ea4c1e64e2bfbcd2` |
+| Local preflight record SHA-256 | `8dc7a8bf4054c5ec8ba2e7557f698af9313868351c7dd43746a7b938dd035e19` |
 | Installed launchers | `installed/Scripts/atlawire.exe` and `installed/Scripts/python.exe` relative to the candidate directory |
 | Deployment observations | Jira Server 8.22.2; Bitbucket Server 5.10.0; Confluence deployment version unobserved; 6.6.0 is a reference only |
 
@@ -135,10 +135,9 @@ raise SystemExit(completed.returncode)
 ```
 
 `-S` prevents site initialization until the runner has verified the installed
-runtime fingerprint. The runner projects only oracle-matched values or
-`<mismatch>` for selected fields and sets `wire_observed=false`. Compare the
-projection to the frozen oracle and attach a separate sanitized wire trace
-when available.
+runtime fingerprint. It projects only selected fields, fails a row whose
+frozen field is missing or differs, and records `wire_observed=false` for CLI
+rows. Attach a separate sanitized wire trace when available.
 Execute one row at a time, pause between cases, and do not retry the workflow.
 
 | Family | Exact command pattern (bound JSON in local sheet) | Variants and independent expected result | Maximum HTTP requests per CLI / Python row |
