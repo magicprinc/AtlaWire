@@ -252,6 +252,9 @@ sanitized tracked summary.
   Python, with no missing or mismatched frozen field. The run was alone, bound
   to preflight `8125aad3…`; Jira issue/JQL/comment/attachment, Confluence
   page/CQL/attachment metadata and Bitbucket PR/compare/raw are covered.
+- The 40-row rerun used the tightened acceptance harness at `85df2bb`
+  (type-sensitive wire preflight, list-valued identities, one-row supervisor);
+  the wheel is unchanged.
 - Agent workflows: **30/30** documented CLI/Python tasks passed, including
   whoami, issue and page reads, CQL, spaces, projects/repos, file, blame,
   commits, PR files/diff, indexed search and pinned grep.
