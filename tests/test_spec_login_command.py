@@ -1,13 +1,16 @@
 """`login` stores one token without ever printing it, and never loses others."""
 
+import getpass
 import json
 import os
 import pathlib
 import subprocess
 import sys
 import threading
+import warnings
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+import click
 import pytest
 from click.testing import CliRunner
 
@@ -88,8 +91,11 @@ def test_the_saved_file_is_owner_only(credentials_file):
     assert credentials_file.stat().st_mode & 0o777 == 0o600
 
 
-def test_login_never_prints_the_token(credentials_file):
+def test_login_never_prints_the_token(credentials_file, monkeypatch):
     """The whole point: hidden input, and no echo anywhere in the output."""
+    # The page probe is not this test's subject, and the URL is deliberately
+    # not reachable: an offline test must not attempt the network.
+    monkeypatch.setattr(cli_module, "describe_token_page", lambda url: "HTTP 302 — ok")
     result = CliRunner().invoke(
         cli,
         ["login", "--product", "jira", "--base-url", JIRA_URL, "--no-verify"],
@@ -104,6 +110,77 @@ def test_login_never_prints_the_token(credentials_file):
     receipt = json.loads(result.stdout)
     assert receipt["ok"] is True
     assert receipt["verified"] is False
+
+
+def test_a_save_that_would_exceed_the_read_limit_is_refused(credentials_file):
+    """A successful save must never make the whole profile unreadable."""
+    limit = 1024 * 1024
+    original = {"jira_url": JIRA_URL, "jira_token": OTHER, "metadata": ""}
+
+    def encode(value: object) -> bytes:
+        text = json.dumps(value, indent=2, ensure_ascii=False) + "\n"
+        return text.encode("utf-8")
+
+    room = limit - len(encode(original))
+    original["metadata"] = "x" * (room - 1)
+    document = encode(original)
+    assert len(document) == limit - 1
+    credentials_file.write_bytes(document)
+
+    with pytest.raises(AtlaWireError) as refused:
+        save_credentials("confluence", "https://confluence.example.com", TOKEN)
+
+    assert "size" in str(refused.value)
+    assert credentials_file.read_bytes() == document
+    assert load_saved_credentials("jira", allow_http_loopback=False).token == OTHER
+
+
+def test_login_refuses_a_visible_input_fallback(credentials_file, monkeypatch):
+    """GetPassWarning means the token would echo; nothing may be saved."""
+    monkeypatch.setattr(cli_module, "describe_token_page", lambda url: "HTTP 302 — ok")
+
+    def echo_fallback(prompt):
+        warnings.warn("synthetic echo fallback", getpass.GetPassWarning, stacklevel=2)
+        return "synthetic-replacement-token"
+
+    monkeypatch.setattr("click.termui.hidden_prompt_func", echo_fallback)
+
+    with pytest.raises(click.ClickException) as refused:
+        cli.main(
+            ["login", "--product", "jira", "--base-url", JIRA_URL, "--no-verify"],
+            standalone_mode=False,
+        )
+
+    assert "cannot hide input" in str(refused.value)
+    assert not credentials_file.exists()
+
+
+def test_login_asks_before_replacing_a_saved_pair(credentials_file, monkeypatch):
+    """Declining keeps the old bytes; accepting replaces them."""
+    monkeypatch.setattr(cli_module, "describe_token_page", lambda url: "HTTP 302 — ok")
+    save_credentials("jira", JIRA_URL, OTHER)
+    original = credentials_file.read_bytes()
+
+    declined = CliRunner().invoke(
+        cli,
+        ["login", "--product", "jira", "--base-url", JIRA_URL, "--no-verify"],
+        input=f"{TOKEN}\nn\n",
+    )
+
+    assert declined.exit_code != 0
+    assert credentials_file.read_bytes() == original
+    assert TOKEN not in declined.output
+
+    accepted = CliRunner().invoke(
+        cli,
+        ["login", "--product", "jira", "--base-url", JIRA_URL, "--no-verify"],
+        input=f"{TOKEN}\ny\n",
+    )
+
+    assert accepted.exit_code == 0, accepted.output
+    assert (
+        json.loads(credentials_file.read_text(encoding="utf-8"))["jira_token"] == TOKEN
+    )
 
 
 @pytest.fixture

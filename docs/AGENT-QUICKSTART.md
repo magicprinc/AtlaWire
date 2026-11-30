@@ -179,10 +179,11 @@ Create a read-only token here:
 `404` means the address is wrong for this deployment; `401`/`403` means the page
 exists and needs the browser session. Open the printed address for the human,
 then run the command in a terminal they control and let them type the token. The
-command checks the token before saving; confirm afterwards with
-`atlawire whoami`. With `--print-url` the command only prints the address and
-exits, which needs no terminal. Never ask a human to paste a token into chat, a
-file, or a command argument.
+command checks the token before saving and asks before replacing a pair that is
+already stored; confirm afterwards with `atlawire whoami`. It refuses to read
+when the terminal cannot hide input. With `--print-url` the command only prints
+the address and exits, which needs no terminal. Never ask a human to paste a
+token into chat, a file, or a command argument.
 
 Fallback menu paths, if a deployment does not serve the direct page: Jira
 Profile picture → Profile → **Personal Access Tokens**, Confluence Profile

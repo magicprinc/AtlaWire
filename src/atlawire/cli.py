@@ -1,11 +1,13 @@
 """Command-line entry point for AtlaWire."""
 
 import base64
+import getpass
 import hashlib
 import json
 import os
 import re
 import sys
+import warnings
 from io import TextIOWrapper
 from pathlib import Path
 from typing import cast
@@ -119,6 +121,7 @@ from atlawire.confluence import (
 from atlawire.confluence_conversion import convert_content_body
 from atlawire.confluence_markdown import render_page_markdown
 from atlawire.credentials import (
+    has_saved_credentials,
     load_saved_credentials,
     resolve_saved_credentials,
     save_credentials,
@@ -1645,10 +1648,19 @@ def login_command(
         f"Create a token in {product}: {_LOGIN_HINTS[product]}",
         err=True,
     )
-    token = click.prompt("Personal access token", hide_input=True, err=True)
+    token = _hidden_token_prompt()
     try:
         if not skip_verify:
             _verify_login(product, resolved_url, token, allow_http_loopback)
+        if has_saved_credentials(product):
+            # Replacing a configured pair is an explicit decision: a mistaken
+            # login must not silently discard a working token.
+            click.confirm(
+                f"Replace the saved {product} credentials?",
+                default=False,
+                abort=True,
+                err=True,
+            )
         saved = save_credentials(
             product,
             resolved_url,
@@ -1668,6 +1680,24 @@ def login_command(
             ensure_ascii=False,
         )
     )
+
+
+def _hidden_token_prompt() -> str:
+    """Read one token without echo, or refuse when the terminal cannot hide it.
+
+    ``getpass`` falls back to stdin with echo and emits ``GetPassWarning`` when
+    no controlling terminal is available. That fallback would print the token,
+    so the warning is treated as an error before any input is read.
+    """
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", getpass.GetPassWarning)
+            return click.prompt("Personal access token", hide_input=True, err=True)
+    except getpass.GetPassWarning:
+        raise click.ClickException(
+            "This terminal cannot hide input, so the token was not read. Use a "
+            "real terminal window."
+        ) from None
 
 
 def _stdin_is_interactive() -> bool:

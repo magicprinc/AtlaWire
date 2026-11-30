@@ -35,6 +35,7 @@ _SAVE_EXISTING_INVALID = (
     "The saved credentials file is not a JSON object; fix or remove it before saving."
 )
 _SAVE_WRITE_FAILED = "Could not write the saved credentials file."
+_SAVE_TOO_LARGE = "The saved credentials file would exceed the size this tool can read."
 _FILE_MODE = 0o600
 _DIRECTORY_MODE = 0o700
 
@@ -147,6 +148,23 @@ def resolve_saved_credentials(
     return credentials
 
 
+def has_saved_credentials(product: str) -> bool:
+    """Return whether the saved document already holds a pair for ``product``.
+
+    An unreadable file counts as "no pair": the caller will still be refused by
+    [save_credentials][atlawire.credentials.save_credentials], which never
+    replaces what it cannot read. This helper exists so `login` can ask before
+    replacing a configured pair, not to validate the stored values.
+    """
+    if product not in PRODUCTS:
+        raise ValueError(f"Unknown product: {product}.")
+    try:
+        document = _read_document(product)
+    except AtlaWireError:
+        return False
+    return bool(document.get(f"{product}_token"))
+
+
 def _existing_document() -> dict[str, object]:
     """Return the current credentials document, or an empty one.
 
@@ -203,8 +221,18 @@ def save_credentials(
 
 
 def _write_document(document: dict[str, object], *, product: str) -> None:
-    """Stage the document beside the destination and rename it into place."""
+    """Stage the document beside the destination and rename it into place.
+
+    The serialized document must stay inside the size its own reader accepts;
+    publishing a larger file would make every product unreadable, so it is
+    refused before anything is staged or replaced.
+    """
     path = credentials_path()
+    payload = (json.dumps(document, indent=2, ensure_ascii=False) + "\n").encode(
+        "utf-8"
+    )
+    if len(payload) > _MAX_FILE_SIZE:
+        raise AtlaWireError(_SAVE_TOO_LARGE, category="credentials", product=product)
     temporary: Path | None = None
     try:
         created = not path.parent.exists()
@@ -212,9 +240,8 @@ def _write_document(document: dict[str, object], *, product: str) -> None:
         if created and os.name != "nt":
             _restrict_directory(path.parent)
         temporary = create_temporary_file(path)
-        with temporary.open("w", encoding="utf-8") as stream:
-            json.dump(document, stream, indent=2, ensure_ascii=False)
-            stream.write("\n")
+        with temporary.open("wb") as stream:
+            stream.write(payload)
             stream.flush()
             os.fsync(stream.fileno())
         replace_file(temporary, path, mode=_FILE_MODE)
