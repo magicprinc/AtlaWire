@@ -528,8 +528,11 @@ def download_to_file(
     [AtlaWireError][atlawire.http.AtlaWireError] instead of a traceback. A
     successful body or media header that exposes the active bearer is refused
     with the shared generic credential-echo error before anything is written or
-    published. None of these paths leaves a published file, a receipt or a
-    staging ``.part`` name.
+    published, and a recognized sign-in page is refused the same way. A failed
+    read leaves no published file, receipt or staging name. After a publish that
+    already succeeded, removing the staging name is best-effort: if the
+    filesystem refuses, the complete destination stays and a ``.part`` name can
+    remain.
     """
     target = Path(destination)
     if target.exists():
@@ -712,6 +715,13 @@ def _write_binary_body(
             product=product,
             method="GET",
         ) from None
+    _reject_sign_in_page(
+        payload,
+        response.headers.get("Content-Type"),
+        status=status,
+        path=path,
+        product=product,
+    )
     _reject_file_echo(payload, response.headers.get("Content-Type"), token)
     try:
         with temporary.open("wb") as stream:
@@ -719,6 +729,54 @@ def _write_binary_body(
     except OSError:
         raise AtlaWireError(_LOCAL_WRITE_MESSAGE) from None
     return len(payload), hashlib.sha256(payload).hexdigest()
+
+
+_LOGIN_FORM_FIELDS = (
+    b'type="password"',
+    b"type='password'",
+    b'name="os_password"',
+    b"name='os_password'",
+)
+
+
+def _reject_sign_in_page(
+    payload: bytes,
+    content_type: str | None,
+    *,
+    status: int,
+    path: str,
+    product: str,
+) -> None:
+    """Refuse a sign-in page returned in place of the requested bytes.
+
+    An SSO or login proxy can answer a binary route with HTTP 200 and an HTML
+    form. Publishing that page would present a login form as a successful
+    download. Only an HTML document that also carries a password field is
+    treated this way, so a real HTML attachment is still published. The check
+    reads a bounded prefix and never echoes page text.
+    """
+    media_type = (content_type or "").split(";", 1)[0].strip().lower()
+    if media_type not in {"text/html", "application/xhtml+xml"}:
+        return
+    head = payload[:65536].lower()
+    if b"<html" not in head and b"<!doctype html" not in head:
+        return
+    if not any(field in head for field in _LOGIN_FORM_FIELDS):
+        return
+    raise SdkRequestError(
+        status=status,
+        code="login_page",
+        classification="authentication",
+        message=(
+            "The server returned a sign-in page instead of the requested "
+            "content; nothing was written."
+        ),
+        body=None,
+        content_type=None,
+        path=path,
+        product=product,
+        method="GET",
+    )
 
 
 def _reject_file_echo(payload: bytes, content_type: str | None, token: str) -> None:

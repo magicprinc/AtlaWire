@@ -10,6 +10,7 @@ import hashlib
 import json
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 
 import pytest
 from click.testing import CliRunner
@@ -172,6 +173,69 @@ def test_download_to_file_reports_a_short_identity_body_as_a_transport_error(
     assert error.content_type == BINARY_MEDIA
     assert not destination.exists()
     _assert_no_staging(tmp_path)
+
+
+def test_download_to_file_refuses_a_sign_in_page(server, tmp_path):
+    """A login proxy's HTML form is not the requested attachment."""
+    state, base = server
+    state.body = (
+        b"<!DOCTYPE html><html><head><title>Sign in</title></head><body>"
+        b'<form><input name="os_username"><input type="password" '
+        b'name="os_password"></form></body></html>'
+    )
+    state.headers = {"Content-Type": "text/html; charset=utf-8"}
+    destination = tmp_path / "attachment.bin"
+
+    with pytest.raises(sdk.SdkRequestError) as caught:
+        _download(base, destination, path=BINARY_ROUTE)
+
+    error = caught.value
+    assert (error.status, error.code, error.classification) == (
+        200,
+        "login_page",
+        "authentication",
+    )
+    assert "sign-in page" in error.message
+    assert not destination.exists()
+    _assert_no_staging(tmp_path)
+
+
+def test_download_to_file_keeps_a_real_html_attachment(server, tmp_path):
+    """Only a recognizable login form is refused; an HTML file is content."""
+    state, base = server
+    state.body = b"<html><body><h1>Report</h1><p>fixture</p></body></html>"
+    state.headers = {"Content-Type": "text/html"}
+    destination = tmp_path / "report.html"
+
+    content_type, written, _ = _download(base, destination, path=BINARY_ROUTE)
+
+    assert content_type == "text/html"
+    assert written == len(state.body)
+    assert destination.read_bytes() == state.body
+
+
+def test_a_successful_publish_keeps_the_file_when_cleanup_fails(
+    server, tmp_path, monkeypatch
+):
+    """Staging cleanup is best-effort; the published file is the contract."""
+    state, base = server
+    state.body = b"published bytes"
+    state.headers = {"Content-Type": BINARY_MEDIA}
+    destination = tmp_path / "attachment.bin"
+    original_unlink = Path.unlink
+
+    def refuse_staging_only(path, *args, **kwargs):
+        if path.suffix == ".part":
+            raise PermissionError("synthetic sharing violation")
+        return original_unlink(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "unlink", refuse_staging_only)
+
+    content_type, written, _ = _download(base, destination)
+
+    assert (content_type, written) == (BINARY_MEDIA, len(state.body))
+    assert destination.read_bytes() == state.body
+    assert list(tmp_path.glob(".*.part"))
 
 
 def test_download_to_file_rejects_unsolicited_206(server, tmp_path):
