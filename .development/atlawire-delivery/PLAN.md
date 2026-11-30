@@ -1,10 +1,10 @@
 # AtlaWire: local delivery and acceptance
 
-Revision 2 · 2026-11-29 · Execution plan for the local Windows release.
+Revision 3 · 2026-11-30 · Execution plan for the local Windows release.
 This is the current plan. The older plans and reports are preserved as decision,
 contract and evidence sources; their commands, counts and release mechanics are historical.
-This revision is an audit and handoff. Execution, environment changes and live
-verification belong to the future implementer.
+The starting-point counts below are audit history. Current scope adjustments
+are recorded separately from the starting evidence.
 
 ## Scope and starting point
 
@@ -15,6 +15,22 @@ from the existing local configuration; only a human changes server state.
 Use CPython 3.14+ and `uv`, verify on Windows, and keep portable code where
 practical. The release is local. MCP is optional and has no dependency on the
 critical path. Retain the useful existing read functionality and BBK workflows.
+
+### Approved adjustments
+
+- `ci_111`: add a Windows CPython 3.14 job in `.github/workflows/ci.yml` for
+  lock freshness, wheel build and isolated installed verification.
+- `examples_112`: provide runnable `argv` templates for a selection of useful
+  operations and agent-facing documentation for every operation. This
+  supersedes the all-operation runnable `argv` requirement.
+- `live_113`: bounded read-only Discovery using the existing saved profile or
+  browser is authorized to obtain independent case fixtures. Discovery has its
+  own recorded requests and ceilings; it is neither acceptance nor agent-host
+  activation. Acceptance still requires the independently reviewed preflight.
+- `budget_114`: research the byte budget in both fetch modes and with parallel
+  workers, then decide and verify an accurate public contract.
+- `version_115`: increment the package version for a changed wheel and update
+  the release documentation to match. The next candidate is `0.9.11`.
 
 Starting revision: `28f825f` (audit fixes on `ed25863`); package version
 `0.9.10`. The existing `dist/` wheel and [prior receipt](../../checks/VERIFICATION-RECEIPT.md)
@@ -145,13 +161,12 @@ reporting. They do not discharge the findings above.
   resolve the selected local pair inside the process; no credential appears
   in an agent prompt, command line or example output. Prepare the usage guide
   and any version/README changes before building, since README is wheel metadata.
-  For each required ID, `--describe` must provide the canonical command and
-  an argv example that can run with declared fixture substitutions, relevant
-  permission/plugin/continuation guidance, and a clear result kind. Include
-  `--body` when required and the binary output contract (`--out` / Python
-  `read_binary`) where applicable. Generate reusable example templates from
-  existing metadata where the contract suffices; author values or explanations
-  only where a real constraint requires them. Keep one registry.
+   For each registered ID, `--describe` is the operation reference: canonical
+   command, declared inputs, scope and result kind. The agent guide explains
+   query/body, pagination and binary output (`--out` / Python `read_binary`),
+   including where deployment or permission evidence is still needed. Check
+   the selected runnable `argv` templates with synthetic fixture substitutions.
+   Keep one registry.
 
 **Exit:** each required, privileged and excluded candidate has a reason and
 named verification work; no known unsafe default or unresolved side-effect
@@ -183,8 +198,8 @@ availability using existing evidence or with the owner before doing expensive
 work around a case. In particular, confirm a positive CQL fixture and known
 IDs for real continuation before freezing; older reports include an empty CQL
 index. If the owner cannot identify a suitable fixture, document the blocked
-gate before the freeze; an exact page GET does not verify CQL. Do not make a
-live call to unblock this phase.
+  gate before the freeze; an exact page GET does not verify CQL. Use only the
+  separately authorized Discovery lane to observe candidate fixtures here.
 
 | Coverage area | Decisive checks and existing starting points |
 | --- | --- |
