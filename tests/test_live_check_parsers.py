@@ -585,7 +585,8 @@ def test_batch_python_rows_use_the_supervised_command_and_row_timeout(tmp_path):
         "0" * 64,
         "60",
     ]
-    assert _ACCEPT.outer_timeout(case) == 90
+    assert _ACCEPT.outer_timeout(case) == 60 + _ACCEPT._WEDGE_MARGIN_SECONDS
+    assert _ACCEPT.outer_timeout(case) > case["timeout_s"] + 120
 
     cli_case = {**case, "interface": "cli"}
     argv = _ACCEPT.command_for(
@@ -599,6 +600,153 @@ def test_batch_python_rows_use_the_supervised_command_and_row_timeout(tmp_path):
     )
     assert argv[4:6] == [str(runner), "--bundle"]
     assert str(supervisor) not in argv
+
+
+def test_supervisor_discards_a_captured_success_line_deterministically(monkeypatch):
+    """The discard path must hold even when the pipe already carried a receipt."""
+
+    def timed_out(*args, **kwargs):
+        raise subprocess.TimeoutExpired(
+            args[0], 30, output=b'{"case": "x", "execution": "completed"}'
+        )
+
+    monkeypatch.setattr(_SUPERVISOR.subprocess, "run", timed_out)
+
+    line, code = _SUPERVISOR.supervise(["child"], "x", 30)
+
+    assert code == 1
+    assert json.loads(line) == {
+        "case": "x",
+        "execution": "timeout",
+        "wire_observed": False,
+    }
+
+
+def _fake_launch(monkeypatch, *, error=None, stdout=b"", returncode=0):
+    def run(*args, **kwargs):
+        if error is not None:
+            raise error
+        return subprocess.CompletedProcess(args[0], returncode, stdout, b"")
+
+    monkeypatch.setattr(_ACCEPT.subprocess, "run", run)
+
+
+def test_batch_records_one_row_for_each_launch_outcome(monkeypatch):
+    case = {"id": "row", "interface": "cli", "timeout_s": 60}
+    launch = _ACCEPT._launch
+
+    _fake_launch(monkeypatch, error=subprocess.TimeoutExpired(["child"], 60))
+    assert launch(["child"], case, 60, cwd=Path(), env={}) == (
+        1,
+        {"case": "row", "execution": "timeout"},
+    )
+
+    _fake_launch(monkeypatch, error=OSError("missing interpreter"))
+    assert launch(["child"], case, 60, cwd=Path(), env={}) == (
+        2,
+        {"case": "row", "execution": "blocked"},
+    )
+
+    _fake_launch(monkeypatch, stdout=b"", returncode=2)
+    assert launch(["child"], case, 60, cwd=Path(), env={})[1]["execution"] == "blocked"
+
+    _fake_launch(monkeypatch, stdout=b"", returncode=1)
+    assert launch(["child"], case, 60, cwd=Path(), env={})[1]["execution"] == (
+        "runner_error"
+    )
+
+    _fake_launch(monkeypatch, stdout=b'{"case": "row", "execution": "completed"}')
+    assert launch(["child"], case, 60, cwd=Path(), env={}) == (
+        0,
+        {"case": "row", "execution": "completed"},
+    )
+
+
+def _batch_bundle(tmp_path):
+    bundle = tmp_path / "bundle"
+    bundle.mkdir()
+    (bundle / "live-cases-pending.jsonl").write_bytes(
+        _raw(
+            {
+                "id": "row",
+                "operation": "jira.issue.issueidorkey",
+                "state": "awaiting_review",
+                "interface": "cli",
+                "timeout_s": 60,
+            }
+        )
+    )
+    preflight = _raw({"case_sheet": "None"})
+    (bundle / "preflight-pending.json").write_bytes(preflight)
+    approval = _raw(
+        {
+            "verdict": "approved",
+            "reviewer": "maintainer",
+            "approved_cases": ["row"],
+            "runner_sha256": "0" * 64,
+            "receipt_sha256": sha256(preflight).hexdigest(),
+        }
+    )
+    (bundle / "approval.json").write_bytes(approval)
+    return bundle, approval
+
+
+def test_batch_refuses_an_approval_that_does_not_match_the_supplied_digest(
+    tmp_path, monkeypatch
+):
+    """The maintainer's digest must be checked, or any stale approval passes."""
+    bundle, approval = _batch_bundle(tmp_path)
+    started = []
+    monkeypatch.setattr(_ACCEPT.subprocess, "run", lambda *a, **k: started.append(a))
+
+    with pytest.raises(SystemExit, match="supplied digest"):
+        _ACCEPT.main(
+            [
+                "--bundle",
+                str(bundle),
+                "--approval-sha256",
+                "f" * 64,
+                "--pace",
+                "0",
+            ]
+        )
+    assert started == []
+    assert (bundle / "approval.json").read_bytes() == approval
+    assert _ACCEPT._resolve_approval(bundle, None, sha256(approval).hexdigest()) == (
+        bundle / "approval.json"
+    )
+
+    with pytest.raises(SystemExit, match="approval-sha256 is required"):
+        _ACCEPT.main(["--bundle", str(bundle), "--pace", "0"])
+    assert started == []
+
+
+def test_batch_refuses_existing_binary_evidence_instead_of_deleting_it(
+    tmp_path, monkeypatch
+):
+    bundle, _ = _batch_bundle(tmp_path)
+    outputs = bundle / "outputs"
+    outputs.mkdir()
+    sentinel = outputs / "standalone.bin"
+    sentinel.write_bytes(b"earlier-evidence")
+    started = []
+    monkeypatch.setattr(_ACCEPT.subprocess, "run", lambda *a, **k: started.append(a))
+
+    with pytest.raises(SystemExit, match="fresh destination"):
+        _ACCEPT.main(["--bundle", str(bundle), "--pace", "0"])
+
+    assert started == []
+    assert sentinel.read_bytes() == b"earlier-evidence"
+
+
+def test_batch_keeps_the_selected_saved_profile_variable():
+    env = _ACCEPT._env(
+        {"bbk_credentials": "C:/profiles/reviewed.json", "ATLAWIRE_TOKEN": "t"}
+    )
+
+    assert env.get("bbk_credentials") == "C:/profiles/reviewed.json"
+    assert "ATLAWIRE_TOKEN" not in env
+    assert env["PYTHONDONTWRITEBYTECODE"] == "1"
 
 
 def test_legacy_smoke_refuses_an_unbound_direct_launch():

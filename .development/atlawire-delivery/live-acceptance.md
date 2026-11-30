@@ -118,11 +118,12 @@ fails the row on any difference from the frozen sequence; a permitted retry is
 still a recorded mismatch for review. For binary
 use `atlawire.operations.read_binary` and a separate new destination.
 For a Python row, set `$timeoutSeconds` to the row's timeout and use the
-checked-in supervisor. Resolve it to an absolute path, because the working
-directory is the external bundle:
+checked-in supervisor. Resolve it beside the approved `$frozenRunner`, not
+inside the bundle: the bundle holds candidate artifacts, the checkout holds the
+harness, and the working directory is the external bundle.
 
 ```powershell
-$supervisor = Join-Path $bundle 'checks/run_python_case.py'
+$supervisor = Join-Path (Split-Path $frozenRunner) 'run_python_case.py'
 & $python -I -S -B $supervisor $frozenRunner $bundle $caseId `
     $reviewedApproval $reviewedApprovalSha256 $timeoutSeconds
 ```
@@ -133,17 +134,21 @@ child exits 2 or cannot start, and treats an exit without a receipt as an
 `error` with a nonzero status. A missing receipt is never a pass.
 
 `checks/run_acceptance.py` runs every bound row once through those same
-commands. Start it from the checkout so the script finds the frozen runner and
+commands. Start it from the checkout so it finds the frozen runner and
 supervisor next to itself:
 
 ```powershell
-& $python -I -S -B <checkout>/checks/run_acceptance.py --bundle $bundle
+& $python -I -S -B <checkout>/checks/run_acceptance.py --bundle $bundle `
+    --approval-sha256 $reviewedApprovalSha256
 ```
 
-A batch row therefore cannot use a different deadline or skip the supervisor.
-The approval file is input there; `--approval-label "<label>"` is the only way
-it writes one, and the label is stored verbatim and must not claim an
-independent review that did not happen.
+Pass the maintainer's digest, or the batch is not started at all. A batch row
+therefore cannot use a different deadline, skip the supervisor, or fall back to
+a stale approval. `outputs/` must be a fresh destination: an existing `*.bin`
+blocks the batch instead of being deleted, so earlier evidence survives. The
+approval file is input; `--approval-label "<label>"` is the only way the batch
+writes one, and the label is stored verbatim and must not claim an independent
+review that did not happen.
 
 `-S` prevents site initialization until the runner has verified the installed
 runtime fingerprint. It projects only selected fields, fails a row whose
