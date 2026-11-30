@@ -329,10 +329,20 @@ def test_unexpected_nested_values_in_successful_payload_are_not_reported():
     case = {"expected": {"keys": ["DEMO-1"], "startAt": 0}}
     malformed = {"issues": [{"key": {"unexpected": "private-sentinel"}}], "startAt": 0}
 
-    assert _FROZEN._observed(case, malformed, None) == {
-        "keys": "<mismatch>",
-        "startAt": 0,
-    }
+    projected, complete = _FROZEN._observed(case, malformed, None)
+
+    assert projected == {"keys": "<mismatch>", "startAt": 0}
+    assert complete is False
+
+
+def test_a_missing_frozen_field_is_not_a_completed_case():
+    case = {"expected": {"keys": ["DEMO-1"], "next": 4}}
+    complete_payload = {"issues": [{"key": "DEMO-1"}], "nextPageStart": 4}
+
+    projected, complete = _FROZEN._observed(case, complete_payload, None)
+
+    assert projected["keys"] == ["DEMO-1"]
+    assert complete is False  # ``next`` was not projected, so it cannot match
 
 
 def test_legacy_smoke_refuses_an_unbound_direct_launch():

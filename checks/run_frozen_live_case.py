@@ -355,11 +355,23 @@ def _observed(case, payload, destination):
         observed["next"] = payload.get("nextPageStart")
     if "output_sha256" in observed:
         expected = {**expected, "output_sha256": expected["sha256"]}
-    return {
+    projected = {
         key: expected[key] if _same_value(value, expected[key]) else "<mismatch>"
         for key, value in observed.items()
         if key in expected
     }
+    return projected, _projection_complete(expected, projected)
+
+
+def _projection_complete(expected, projected):
+    """True only when every frozen field was observed and matched."""
+    for key, wanted in expected.items():
+        if key in {"status", "kind"}:
+            continue
+        actual_key = "output_sha256" if key == "sha256" and "size" in expected else key
+        if projected.get(actual_key) != wanted:
+            return False
+    return True
 
 
 def _same_value(value, expected):
@@ -417,8 +429,8 @@ def main():
     try:
         exit_code, payload, recorded = _run(case, call, destination, pair, env)
         if payload is not None:
-            observed = _observed(case, payload, destination)
-            execution = "completed"
+            observed, complete = _observed(case, payload, destination)
+            execution = "completed" if complete else "mismatch"
     except subprocess.TimeoutExpired:
         execution = "timeout"
     except Exception:  # noqa: BLE001 -- upstream exception text stays out of the receipt
