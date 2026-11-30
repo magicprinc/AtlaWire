@@ -36,6 +36,7 @@ class _State:
         self.calls: list[str] = []
         self.fail_raw: str | None = None
         self.archive_override: bytes | None = None
+        self.archive_bytes: bytes | None = None
         self.index_hit_lines = [2]
 
 
@@ -103,8 +104,10 @@ def server():
                     }
                 )
             elif path == f"{PREFIX}/{slug}/archive":
-                entries = state.archive_override or dict(FILES[slug])
-                self._send("application/zip", _zip(entries))
+                payload = state.archive_bytes
+                if payload is None:
+                    payload = _zip(state.archive_override or dict(FILES[slug]))
+                self._send("application/zip", payload)
             elif path.startswith(f"{PREFIX}/{slug}/raw/"):
                 name = path.split("/raw/", 1)[1]
                 if state.fail_raw == slug:
@@ -185,6 +188,30 @@ def test_archive_fetch_uses_one_request_per_repository(server):
         f"{PREFIX}/beta/archive",
     ]
     assert [row["path"] for row in archived["rows"]] == ["src/A.java", "src/C.java"]
+
+
+def _corrupt_entry(data, name):
+    """Flip one byte of a stored entry so its CRC no longer matches."""
+    import struct
+
+    with zipfile.ZipFile(io.BytesIO(data)) as archive:
+        info = archive.getinfo(name)
+    name_length = struct.unpack_from("<H", data, info.header_offset + 26)[0]
+    extra_length = struct.unpack_from("<H", data, info.header_offset + 28)[0]
+    start = info.header_offset + 30 + name_length + extra_length
+    corrupted = bytearray(data)
+    corrupted[start] ^= 0xFF
+    return bytes(corrupted)
+
+
+def test_a_corrupt_archive_entry_is_a_bounded_error(server):
+    """A CRC failure on a later entry must not escape as a traceback."""
+    state, base = server
+    data = _zip({"src/A.java": "needle\n", "src/B.java": "needle\n"})
+    state.archive_bytes = _corrupt_entry(data, "src/B.java")
+
+    with pytest.raises(AtlaWireError, match="unreadable entry"):
+        _search(base, fetch="archive")
 
 
 def test_archive_rejects_an_unsafe_entry_name(server):

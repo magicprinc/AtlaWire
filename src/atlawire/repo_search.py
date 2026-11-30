@@ -819,8 +819,15 @@ def _scan_archive(
                 break
             if _remaining(deadline) is None:
                 return _outcome(rows, scanned, eligible, bytes_used, True, file_capped)
-            with archive.open(info) as stream:
-                raw = stream.read(max_bytes + 1)
+            try:
+                with archive.open(info) as stream:
+                    raw = stream.read(max_bytes + 1)
+            except zipfile.BadZipFile, OSError, RuntimeError, NotImplementedError:
+                # A corrupt entry, unsupported compression or truncated member
+                # is a bounded archive failure, not a traceback at the CLI.
+                raise AtlaWireError(
+                    "The repository archive contains an unreadable entry."
+                ) from None
             if _remaining(deadline) is None:
                 # The entry read consumed the last of the budget; it was not
                 # searched, so the scan must not count it or claim completion.

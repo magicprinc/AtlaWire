@@ -10,6 +10,26 @@ installation is from this checkout or from a wheel built here. The entries below
 the read-only surface: the initial command batch, the agent-facing batch (commits
 `2960a43..a4efee1`), and everything added up to `v0.9.1`.
 
+## [0.9.15] - 2026-11-30
+
+### Fixed
+
+- A corrupt or unreadable entry in a repository ZIP archive now fails with one
+  bounded error instead of escaping as a traceback; a valid first entry cannot
+  leak partial success.
+- `new_session(product=...)` now carries the product into transport errors, as
+  the Python guide already promised.
+- The quickstart names the verified `atlawire` launcher on PATH and the matching
+  interpreter instead of an obsolete Python path; `page-version` uses its
+  positional revision argument; the no-write claim now scopes `convert-body`
+  outside the effect-free subset.
+
+### Changed
+
+- The acceptance harness compares the prepared request's origin as well as its
+  path/query/body, binds the registry status/kind up front, and distinguishes an
+  absent frozen field from an explicit null.
+
 ## [0.9.14] - 2026-11-30
 
 ### Fixed

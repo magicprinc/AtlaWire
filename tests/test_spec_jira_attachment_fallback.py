@@ -321,6 +321,29 @@ def test_a_404_with_a_truncated_error_body_still_falls_back(server, tmp_path):
     assert state.paths == [CONTENT_PATH, METADATA_PATH, SECURE_PATH]
 
 
+def test_a_zero_byte_attachment_is_published(server, tmp_path):
+    """Empty attachments are valid; the receipt carries the empty digest."""
+    state, base = server
+    state.routes[CONTENT_PATH] = _reply(404, b"{}")
+    state.routes[METADATA_PATH] = _reply(
+        body=_metadata(
+            base,
+            size=0,
+            content=f"{base}/secure/attachment/1/empty.bin",
+        )
+    )
+    state.routes["/secure/attachment/1/empty.bin"] = _reply(
+        body=b"", media=CONTENT_TYPE
+    )
+    destination = tmp_path / "attachment.bin"
+
+    _media, written, digest = _download(base, destination)
+
+    assert destination.read_bytes() == b""
+    assert written == 0
+    assert digest == hashlib.sha256(b"").hexdigest()
+
+
 def test_a_raw_control_in_the_advertised_url_is_refused(server, tmp_path):
     """A literal tab would be stripped by urlsplit and request another name."""
     state, base = server

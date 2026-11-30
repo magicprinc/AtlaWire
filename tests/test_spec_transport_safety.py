@@ -125,6 +125,23 @@ def _assert_no_staging(directory):
     assert list(directory.glob(".*.part")) == []
 
 
+def test_new_session_carries_the_product_into_transport_errors():
+    """A factory-created session must name its product on a transport failure."""
+    session = sdk.new_session(
+        "http://127.0.0.1:1",
+        TOKEN,
+        product="jira",
+        allow_http_loopback=True,
+    )
+    try:
+        with pytest.raises(AtlaWireError) as raised:
+            get_json_object(session, "http://127.0.0.1:1/rest/api/2/myself", params={})
+    finally:
+        session.close()
+
+    assert raised.value.product == "jira"
+
+
 @pytest.mark.parametrize(
     "payload",
     [

@@ -220,6 +220,7 @@ def new_session(
         follow_redirects=follow_redirects,
         trust_env=trust_env,
         timeout=timeout,
+        product=product,
     )
 
 
