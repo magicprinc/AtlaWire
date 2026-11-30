@@ -1,4 +1,4 @@
-# Live tester handoff for AtlaWire 0.9.11
+# Live tester handoff for AtlaWire 0.9.12
 
 Status: **candidate only; live execution is blocked pending the signed-off
 preflight below.** The tester executes approved rows and records observations.
@@ -9,10 +9,12 @@ triage and changes.
 
 | Input | Value |
 |---|---|
-| Wheel source | `d8d08f4`; Windows CPython 3.14.10, uv 0.13.10 |
-| Wheel file | `atlawire-0.9.11-py3-none-any.whl` |
-| Wheel SHA-256 | `500f1033bbc6fc327bc4e9f25b881af1a4f0f6c2f6baa0d867b30d222728f243` |
-| Exported runtime lock SHA-256 | `5831d8569db5ea9ed03d373304d3cd9bef3dbfcef601817dccf372484dbb8e0d` |
+| Wheel source | `8199804`; Windows CPython 3.14.10, uv 0.13.10 |
+| Wheel file | `atlawire-0.9.12-py3-none-any.whl` |
+| Wheel SHA-256 | `846aad8689998a709b89217518fd3b480fde6c9732a03931d16db88b6ab4288e` |
+| Exported runtime lock SHA-256 | `ef06375f2ddabc751a408cc47f52ac17461626756102ddf554007d9b29938611` |
+| Bound case sheet SHA-256 | `c30bd3c38d621e4133a8751395f00de866fbb7128d54fc12389c5c49174fd4cd` |
+| Local preflight record SHA-256 | `a21f924bb497f90fe0228d4f1506a9f3d1fa67b949d6cf4f9b5a0777edf2712d` |
 | Installed launchers | `installed/Scripts/atlawire.exe` and `installed/Scripts/python.exe` relative to the candidate directory |
 | Deployment observations | Jira Server 8.22.2; Bitbucket Server 5.10.0; Confluence deployment version unobserved; 6.6.0 is a reference only |
 
@@ -23,38 +25,40 @@ versions, Bitbucket repository identities and cursors, a pinned raw-file
 SHA-256 for a Markdown and a Java file, and two pages of Bitbucket comparison
 results. Its four input receipts and bound sheet stay local. Discovery did not
 use the candidate wheel to compute expected outputs. The sheet contains 42
-rows: 38 registered-read rows awaiting exact review and four blocked rows
-(two Jira attachment and two BBK differential). No row is approved.
-If every pending registered row is admitted, one execution of each has a
-combined ceiling of 49 CLI and 19 Python requests. The four blocked rows and
-the separate discovery traffic are excluded from that ceiling.
+rows: 40 registered-read rows awaiting exact review and two blocked BBK
+differential rows. No row is approved. If every pending registered row is
+admitted, one execution of each has a combined ceiling of 52 CLI and 22 Python
+requests. The blocked rows and the separate discovery traffic are excluded.
 
-**Known gap:** on the verified Jira server the declared
+### Jira Server attachment compatibility (implemented in 0.9.12)
+
+On the verified Jira server the declared
 `GET /rest/api/2/attachment/{id}/content` returned 404 for a metadata-confirmed
 attachment. The same-origin, context-bound `/secure/attachment/{id}/…` URL
 advertised by Jira returned 200, size matching metadata, and a digest.
-This is a known target incompatibility of `jira.attachment.content`; its
-positive row is blocked. Do not substitute the second URL as a generic
-AtlaWire route or mark the binary family passed on Jira using Bitbucket data.
 
-### Proposed Jira Server compatibility fix
+`jira.attachment.content` now keeps its ID, arguments, receipt and direct
+behavior. Only after a 404 it reads the attachment metadata once, requires the
+returned ID and size, and downloads the advertised path after re-deriving it
+against the saved scheme/host/port, deployment context and
+`/secure/attachment/{same id}/` prefix with one decoded-safe filename segment.
+Generic route access is unchanged. 401/403, redirects, transport failures,
+foreign origins, wrong contexts, ID mismatches and unsafe names never reach
+the fallback file request. The worst case is three requests; publication,
+byte limits and digest remain the existing ones.
 
-Keep the public operation ID, arguments, response and successful behavior on
-servers that provide the registered binary route. On a 404 only, have the named
-operation read the attachment metadata once, verify the requested ID, and allow
-one binary GET of the advertised attachment path. Bind it to the saved HTTPS
-origin and deployment context, under `/secure/attachment/{same id}/` with one
-valid filename segment and no query, fragment, redirect or encoded traversal.
-Keep generic route access unchanged and reuse the existing byte, no-overwrite
-and digest checks. The worst case for this named operation is three requests.
+Loopback coverage proves direct success (one request), fallback success,
+metadata without retries, token-echo refusal, ten unsafe-name refusals,
+interruption without publication, collision without a request, and identical
+CLI/Python files. The installed wheel reproduced the fallback through both
+interfaces against a synthetic profile.
 
-Acceptance: unchanged direct success uses one GET; the known fallback path
-returns the expected digest via CLI and Python; 401/403 do not fall back;
-wrong hosts, contexts, IDs or unsafe filenames stop before the binary GET;
-missing metadata, interrupted bytes and destination collisions leave no new
-published file. Test failure paths on loopback and independently review the
-new route and ceilings before any live replay. This proposal is pending owner
-approval for the route change and is not in the wheel above.
+A targeted read-only replay through the installed wheel downloaded the
+observed attachment via CLI and Python (six GETs; identical bytes and the
+independently recorded SHA-256). One instrumented Python run observed exactly
+three GETs: versioned content (404), metadata, and the same-origin
+`/secure/attachment/…` file. That is fix verification outside the frozen
+sheet; the tester's approved case remains pending.
 
 ## Preflight and exact commands
 
@@ -204,18 +208,33 @@ not replace the per-operation offline/installed contract matrix. See the
 
 ## Offline verification receipt
 
-- Source suite: 1353 passed and two POSIX permission skips on CPython
-  3.14.10 with `0.9.11` installed metadata visible. No Windows ACL verdict.
-- Follow-up harness tests: 32 passed. The exact installed interpreter rejected
-  missing approval and a runtime fingerprint mismatch; offline validation
-  matched all 38 pending registered rows to their actual installed routes,
-  inputs and ceilings. This was preflight verification without server calls.
-- Final installed smoke on the named wheel: both executable launchers and
-  Python SDK from an external directory, all 32 package files identical to
-  source, 10 hash-locked runtime dependencies, and `uv pip check` passed.
-  Eleven observed requests covered saved-profile resolution on loopback,
-  Confluence continuation, Jira search POST and bounded GET retry, and
-  Bitbucket binary bytes/receipt. This was representative installed evidence.
-- Ruff, Pyright, offline lock freshness, six generated-surface checks and
-  static registry audit passed. The 3.14 workflow's wheel job ran locally with
-  the offline cache; no hosted Actions run has been observed.
+Detailed per-check logs are local under `checks/test-results/` for this run;
+they name an internal fixture, so they are not committed. This section is the
+sanitized tracked summary.
+
+- Source suite: 1398 passed and two POSIX permission skips (444.18 s) on
+  CPython 3.14.10 with the installed 0.9.12 metadata visible. The skips are the
+  documented POSIX credential-permission cases; no Windows ACL verdict.
+- Focused attachment/harness suite: 70 passed. It covers direct success, the
+  fallback, identity through metadata `self`, ten unsafe names, interruption,
+  collision, the no-retry metadata ceiling and CLI/Python parity. The exact
+  installed interpreter rejected missing approval and a runtime fingerprint
+  mismatch; all 40 pending registered rows matched their installed routes,
+  inputs and request ceilings.
+- Installed wheel: 32 packaged files byte-identical to committed source, 10
+  hash-locked runtime dependencies and `uv pip check` clean. Both launchers and
+  the Python SDK ran from an external directory. The 17-request loopback smoke
+  covered all three products and the Jira fallback.
+- BBK/AtlaWire parity: both actual pinned launchers matched exact ordered
+  JQL/CQL identities; the worst case was 2/10 and 20/10 requests, including
+  BBK's Basic-auth fallback.
+- Live fix replay: CLI and Python downloaded 603,507 identical bytes with the
+  independently recorded SHA-256; an instrumented Python run observed exactly
+  three GETs (content 404, metadata, advertised file). No write and no
+  redirect.
+- Ruff, Pyright, offline lock freshness, six generated-surface checks and the
+  static registry audit passed. No hosted GitHub Actions run was observed; the
+  3.14 job's own script was executed locally against the offline cache.
+- Contention note: one concurrent full-suite run failed one repo-search regex
+  test under CPU contention (helper timeout). The isolated rerun and the
+  authoritative run alone passed; logged as environment, not a product defect.
