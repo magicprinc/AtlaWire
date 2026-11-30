@@ -227,7 +227,9 @@ sanitized tracked summary.
 
 - Source suite: 1408 passed and two POSIX permission skips (510.01 s) on
   CPython 3.14.10 with the installed 0.9.14 metadata visible. The skips are the
-  documented POSIX credential-permission cases; no Windows ACL verdict.
+  documented POSIX credential-permission cases. A synthetic profile under the
+  user's home had no broad read or write grant, was owned by the current user
+  and remained writable; this is not a deployment-wide ACL audit.
 - Focused attachment/harness suite: 80 passed. It covers direct success, the
   fallback, identity through metadata `self` including the deployment-context
   mismatch, ten unsafe names, a raw control in the URL, interruption,
@@ -248,6 +250,13 @@ sanitized tracked summary.
   redirect. The earlier 0.9.12 attempt failed because Jira metadata omits `id`;
   the committed rule accepts a same-origin `self` link and the failure remains
   in the local log.
+- Live acceptance on 0.9.14: **40/40** registered rows completed through CLI and
+  Python, with no missing or mismatched frozen field. The run was alone, bound
+  to preflight `ea8f9335…`; Jira issue/JQL/comment/attachment, Confluence
+  page/CQL/attachment metadata and Bitbucket PR/compare/raw are covered.
+- Agent workflows: **30/30** documented CLI/Python tasks passed, including
+  whoami, issue and page reads, CQL, spaces, projects/repos, file, blame,
+  commits, PR files/diff, indexed search and pinned grep.
 - Ruff, Pyright, offline lock freshness, six generated-surface checks and the
   static registry audit passed. No hosted GitHub Actions run was observed; the
   3.14 job's own script was executed locally against the offline cache.
