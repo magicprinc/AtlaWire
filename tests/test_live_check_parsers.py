@@ -173,7 +173,8 @@ def test_reviewed_wire_must_match_the_literal_registered_cli(tmp_path):
         },
     }
     python = launcher.with_name("python.exe")
-    assert _FROZEN._command(case, launcher, python, tmp_path) == (
+    base = "https://jira.example.com"
+    assert _FROZEN._command(case, launcher, python, tmp_path, base) == (
         case["call"],
         None,
         [case["wire"]],
@@ -181,7 +182,7 @@ def test_reviewed_wire_must_match_the_literal_registered_cli(tmp_path):
     case["wire"]["body"]["jql"] = "key = DEMO-2"
 
     with pytest.raises(_FROZEN.PreflightError):
-        _FROZEN._command(case, launcher, python, tmp_path)
+        _FROZEN._command(case, launcher, python, tmp_path, base)
 
 
 def test_installed_fingerprint_changes_with_a_dependency(tmp_path):
@@ -230,8 +231,9 @@ def test_a_jira_fallback_case_needs_its_approved_wire(tmp_path):
             "body": None,
         },
     }
+    base = "https://jira.example.com"
     with pytest.raises(_FROZEN.PreflightError):
-        _FROZEN._command(case, launcher, launcher, tmp_path)
+        _FROZEN._command(case, launcher, launcher, tmp_path, base)
     case["fallback_wire"] = {
         "method": "GET",
         "path": "/secure/attachment/7/a.txt",
@@ -239,13 +241,71 @@ def test_a_jira_fallback_case_needs_its_approved_wire(tmp_path):
         "body": None,
     }
 
-    _call, _destination, steps = _FROZEN._command(case, launcher, launcher, tmp_path)
+    _call, _destination, steps = _FROZEN._command(
+        case, launcher, launcher, tmp_path, base
+    )
 
     assert [step["path"] for step in steps] == [
         "/rest/api/2/attachment/7/content",
         "/rest/api/2/attachment/7",
         "/secure/attachment/7/a.txt",
     ]
+
+
+def test_a_saved_context_is_added_to_the_approved_wire(tmp_path):
+    """The saved deployment context prefixes both product-relative routes."""
+    launcher = tmp_path / "python.exe"
+    case = {
+        "operation": "jira.attachment.content",
+        "product": "jira",
+        "interface": "python",
+        "launcher": str(launcher),
+        "request_cap": 3,
+        "timeout_s": 60,
+        "call": {
+            "kwargs": {
+                "operation_id": "jira.attachment.content",
+                "arguments": {"id": "7"},
+                "destination": str(tmp_path / "outputs" / "a.bin"),
+                "max_bytes": 1024,
+            }
+        },
+        "wire": {
+            "method": "GET",
+            "path": "/rest/api/2/attachment/7/content",
+            "query": None,
+            "body": None,
+        },
+        "fallback_wire": {
+            "method": "GET",
+            "path": "/secure/attachment/7/a.txt",
+            "query": {},
+            "body": None,
+        },
+    }
+    base = "https://jira.example.com/jira"
+
+    _call, _destination, steps = _FROZEN._command(
+        case, launcher, launcher, tmp_path, base
+    )
+
+    assert [step["path"] for step in steps] == [
+        "/jira/rest/api/2/attachment/7/content",
+        "/jira/rest/api/2/attachment/7",
+        "/jira/secure/attachment/7/a.txt",
+    ]
+    assert _FROZEN._wire_matches(
+        steps,
+        [
+            ("GET", "/jira/rest/api/2/attachment/7/content", {}, None),
+            ("GET", "/jira/rest/api/2/attachment/7", {}, None),
+            ("GET", "/jira/secure/attachment/7/a.txt", {}, None),
+        ],
+    )
+    assert not _FROZEN._wire_matches(
+        steps,
+        [("GET", "/rest/api/2/attachment/7/content", {}, None)],
+    )
 
 
 def test_actual_python_wire_must_match_the_approved_sequence():

@@ -84,6 +84,9 @@ before importing AtlaWire or starting a launcher. Bind the preflight only after
 all installation and preparation are finished, because imports may create new
 caches; keep `PYTHONDONTWRITEBYTECODE=1` for the children. A Jira attachment
 case must name its approved `fallback_wire`, and a case without it is refused.
+Frozen routes stay product-relative; the runner adds the verified saved
+deployment context before comparing the recorded absolute request path, so a
+non-root context neither fails a correct case nor bypasses the comparison.
 It then verifies the exact case and saved profile path and target fingerprint.
 Each command below selects one row; it does not start the legacy smoke or
 differential suite:
@@ -219,14 +222,15 @@ Detailed per-check logs are local under `checks/test-results/` for this run;
 they name an internal fixture, so they are not committed. This section is the
 sanitized tracked summary.
 
-- Source suite: 1402 passed and two POSIX permission skips (444.77 s) on
+- Source suite: 1403 passed and two POSIX permission skips (442.50 s) on
   CPython 3.14.10 with the installed 0.9.13 metadata visible. The skips are the
-  documented POSIX credential-permission cases; no Windows ACL verdict.
-- Focused attachment/harness suite: 74 passed. It covers direct success, the
+  documented POSIX credential-permission cases; no Windows ACL verdict. This
+  rerun followed the harness-only fix; the wheel hash is unchanged.
+- Focused attachment/harness suite: 75 passed. It covers direct success, the
   fallback, identity through metadata `self` including the deployment-context
   mismatch, ten unsafe names, interruption, collision, the no-retry metadata
   ceiling, CLI/Python parity, mandatory `fallback_wire`, installed-bytecode
-  binding and actual-wire comparison.
+  binding, actual-wire comparison and a non-root saved context.
 - Installed wheel: 32 packaged files byte-identical to committed source, 10
   hash-locked runtime dependencies and `uv pip check` clean. Both launchers and
   the Python SDK ran from an external directory. The 17-request loopback smoke

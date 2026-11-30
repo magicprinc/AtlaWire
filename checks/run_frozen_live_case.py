@@ -123,7 +123,7 @@ def _verify_installation(bundle, receipt):
     return cli, python
 
 
-def _command(case, cli, python, bundle):
+def _command(case, cli, python, bundle, product_base):
     from atlawire import describe_operation
 
     described = describe_operation(case["operation"])
@@ -176,7 +176,7 @@ def _command(case, cli, python, bundle):
         query, body = options.get("query"), options.get("body")
         destination = options.get("destination")
     _require(case["wire"] == _wire(described, arguments, query, body))
-    steps = [case["wire"]]
+    steps = [_context_relative(case["wire"], product_base)]
     if compatibility:
         # The fallback is a second approved HTTP request; a case that omits its
         # expected path cannot prove which file the server advertised.
@@ -196,14 +196,17 @@ def _command(case, cli, python, bundle):
             not in fallback["path"][len(f"/secure/attachment/{attachment_id}/") :]
         )
         steps.append(
-            {
-                "method": "GET",
-                "path": f"/rest/api/2/attachment/{attachment_id}",
-                "query": None,
-                "body": None,
-            }
+            _context_relative(
+                {
+                    "method": "GET",
+                    "path": f"/rest/api/2/attachment/{attachment_id}",
+                    "query": None,
+                    "body": None,
+                },
+                product_base,
+            )
         )
-        steps.append(fallback)
+        steps.append(_context_relative(fallback, product_base))
     else:
         _require("fallback_wire" not in case)
     if binary:
@@ -212,6 +215,22 @@ def _command(case, cli, python, bundle):
     else:
         _require(destination is None)
     return call, destination, steps
+
+
+def _context_relative(step, product_base):
+    """Prefix one product-relative step with the saved deployment context.
+
+    ``requests`` receives absolute URLs in the runner's recording hook, while
+    the frozen sheet stores product-relative routes. A saved context such as
+    ``/jira`` must therefore be added before comparison; the empty context
+    leaves the step unchanged.
+    """
+    from urllib.parse import urlsplit
+
+    context = urlsplit(product_base).path.rstrip("/")
+    path = step["path"]
+    _require(path.startswith(("/rest/", "/secure/attachment/")))
+    return {**step, "path": f"{context}{path}" if context else path}
 
 
 def _wire(described, arguments, query, body):
@@ -379,8 +398,10 @@ def main():
             bundle, args.case, args.approval, args.approval_sha256
         )
         cli, python = _verify_installation(bundle, receipt)
-        call, destination, expected_wire = _command(case, cli, python, bundle)
         pair, profile = _saved_target(case, receipt)
+        call, destination, expected_wire = _command(
+            case, cli, python, bundle, pair.base_url
+        )
     except Exception:  # noqa: BLE001 -- no unverified input enters diagnostics
         print("live-case: blocked (preflight mismatch)", file=sys.stderr)
         return 2
