@@ -329,6 +329,11 @@ invalidate artifact-bound evidence even if the package version is unchanged.
 ### Phase 4: Accept on real servers and in agent sessions
 **Status:** pending
 
+See [Live tester handoff](live-acceptance.md) for the 0.9.11 candidate, locally
+bound fixture inputs and pending approval. Legacy batch and parity entry
+points do not authorize a candidate run; each admitted case needs its own
+reviewed binding.
+
 #### Prepare without real PATs
 
 - [ ] **Live-runner implementation to complete in Phase 2.** Extend the

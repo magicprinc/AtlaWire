@@ -14,6 +14,7 @@ import json
 import os
 import subprocess
 import sys
+from hashlib import sha256
 from pathlib import Path
 
 import pytest
@@ -40,6 +41,7 @@ def _load(name: str, path: Path):
 _LIVE = _load("live_read_only_checks", _ROOT / "checks" / "live_read_only.py")
 _PARITY = _load("bbk_live_parity_checks", _ROOT / "checks" / "test_bbk_live_parity.py")
 _SEMANTIC = _load("semantic_live_checks", _ROOT / "checks" / "e2e_semantic_live.py")
+_FROZEN = _load("frozen_live_case", _ROOT / "checks" / "run_frozen_live_case.py")
 
 JQL_ARRAY = [{"key": "DEMO-1"}, {"key": "DEMO-2"}]
 JQL_ENVELOPE = {"rows": JQL_ARRAY, "truncated": False, "total": 2}
@@ -61,6 +63,147 @@ COMMENTS_ENVELOPE = {"rows": COMMENTS, "truncated": True, "total": 60}
 
 def _raw(value: object) -> bytes:
     return json.dumps(value).encode("utf-8")
+
+
+def test_case_sheet_and_runner_are_bound_to_the_review(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    case = {
+        "id": "case-one",
+        "state": "awaiting_review",
+        "interface": "cli",
+        "cwd": str(tmp_path),
+    }
+    sheet = tmp_path / "live-cases-pending.jsonl"
+    sheet.write_bytes(_raw(case))
+    receipt = {"case_sheet": sha256(sheet.read_bytes()).hexdigest()}
+    (tmp_path / "preflight-pending.json").write_bytes(_raw(receipt))
+    approval = tmp_path / "review.json"
+    runner_sha = sha256(Path(_FROZEN.__file__).read_bytes()).hexdigest()
+    approval.write_bytes(
+        _raw(
+            {
+                "verdict": "approved",
+                "reviewer": "synthetic-reviewer",
+                "approved_cases": ["case-one"],
+                "runner_sha256": runner_sha,
+                "receipt_sha256": sha256(_raw(receipt)).hexdigest(),
+            }
+        )
+    )
+    approved_sha = sha256(approval.read_bytes()).hexdigest()
+    assert _FROZEN._load_approval(tmp_path, "case-one", approval, approved_sha) == (
+        receipt,
+        case,
+    )
+    sheet.write_bytes(_raw({**case, "query": {"start": 2}}))
+
+    with pytest.raises(_FROZEN.PreflightError):
+        _FROZEN._load_approval(tmp_path, "case-one", approval, approved_sha)
+
+
+def test_missing_approval_blocks_before_credentials_or_child(
+    monkeypatch, tmp_path, capsys
+):
+    def forbidden(*args, **kwargs):
+        pytest.fail("The unapproved runner reached credentials or a child")
+
+    monkeypatch.setattr(_FROZEN, "_saved_target", forbidden)
+    monkeypatch.setattr(_FROZEN.subprocess, "run", forbidden)
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "run_frozen_live_case.py",
+            "--bundle",
+            str(tmp_path),
+            "--case",
+            "case-one",
+            "--approval",
+            str(tmp_path / "missing.json"),
+            "--approval-sha256",
+            "0" * 64,
+        ],
+    )
+
+    assert _FROZEN.main() == 2
+    assert capsys.readouterr().err == "live-case: blocked (preflight mismatch)\n"
+
+
+def test_a_failing_registered_cli_does_not_publish_the_upstream_excerpt(monkeypatch):
+    def runner(argv, **settings):
+        assert settings["capture_output"] is True
+        return subprocess.CompletedProcess(
+            argv, 1, _raw({"body": "private-upstream-sentinel"}), b"private-stderr"
+        )
+
+    monkeypatch.setattr(_FROZEN.subprocess, "run", runner)
+
+    assert _FROZEN._run(
+        {"interface": "cli", "cwd": ".", "timeout_s": 10},
+        ["atlawire.exe"],
+        None,
+        None,
+        {},
+    ) == (1, None)
+
+
+def test_reviewed_wire_must_match_the_literal_registered_cli(tmp_path):
+    launcher = tmp_path / "atlawire.exe"
+    case = {
+        "operation": "jira.search.post",
+        "product": "jira",
+        "interface": "cli",
+        "launcher": str(launcher),
+        "request_cap": 1,
+        "timeout_s": 60,
+        "call": [
+            str(launcher),
+            "read",
+            "jira.search.post",
+            "--params",
+            "{}",
+            "--body",
+            '{"jql":"key = DEMO-1"}',
+        ],
+        "wire": {
+            "path": "/rest/api/2/search",
+            "method": "POST",
+            "query": None,
+            "body": {"jql": "key = DEMO-1"},
+        },
+    }
+    python = launcher.with_name("python.exe")
+    assert _FROZEN._command(case, launcher, python, tmp_path) == (case["call"], None)
+    case["wire"]["body"]["jql"] = "key = DEMO-2"
+
+    with pytest.raises(_FROZEN.PreflightError):
+        _FROZEN._command(case, launcher, python, tmp_path)
+
+
+def test_installed_fingerprint_changes_with_a_dependency(tmp_path):
+    dependency = tmp_path / "dependency.py"
+    dependency.write_bytes(b"version = 1")
+    fingerprint = _FROZEN.installed_fingerprint(tmp_path)
+
+    dependency.write_bytes(b"version = 2")
+
+    assert _FROZEN.installed_fingerprint(tmp_path) != fingerprint
+
+
+def test_unexpected_nested_values_in_successful_payload_are_not_reported():
+    case = {"expected": {"keys": ["DEMO-1"], "startAt": 0}}
+    malformed = {"issues": [{"key": {"unexpected": "private-sentinel"}}], "startAt": 0}
+
+    assert _FROZEN._observed(case, malformed, None) == {
+        "keys": "<mismatch>",
+        "startAt": 0,
+    }
+
+
+def test_legacy_smoke_refuses_an_unbound_direct_launch():
+    err = io.StringIO()
+    assert _LIVE.main(["--live", "--saved"], environ={}, err=err) == 2
+    assert "artifact-bound approval required" in err.getvalue()
 
 
 def test_live_checks_accept_the_cli_list_shapes() -> None:

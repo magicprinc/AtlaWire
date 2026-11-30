@@ -1,9 +1,7 @@
-"""Opt-in live differential checks: AtlaWire versus BBK.
+"""Legacy differential specifications and offline helpers: AtlaWire versus BBK.
 
-Run only by explicit path, outside the default ``tests`` tree::
-
-    C:/Python315/python.exe -B -m pytest -q -p no:cacheprovider \
-        checks/test_bbk_live_parity.py
+Direct pytest execution remains blocked until an artifact-bound preflight can
+admit an exact case. Use the approved tester handoff for live execution.
 
 Five read-only workflows are compared with real subprocess entrypoints:
 
@@ -633,7 +631,7 @@ def bbk_root(base: Mapping[str, str]) -> str:
 
 @pytest.fixture(autouse=True)
 def _require_bbk_package() -> None:
-    """Skip the suite when BBK's package is no longer installed.
+    """Block direct live collection and report a missing legacy package.
 
     The package split removes the ``bbk`` code while keeping its data
     directory, so an absent package is an expected precondition, not a parity
@@ -643,6 +641,7 @@ def _require_bbk_package() -> None:
         bbk_root(os.environ)
     except FixtureError:
         pytest.skip(BBK_ROOT_SKIP_REASON)
+    pytest.fail("blocked: artifact-bound parity approval required", pytrace=False)
 
 
 def child_environment(base: Mapping[str, str], *, tool: str) -> dict[str, str]:

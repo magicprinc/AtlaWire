@@ -1,9 +1,8 @@
-"""Explicitly invoked read-only live checks for AtlaWire.
+"""Legacy nine-case smoke specification and offline loopback harness.
 
-Outside ``tests``; contacts a product only with ``--live`` plus complete settings,
-taken either from environment pairs or, with ``--saved``, from the saved BBK
-profile. Captured output is never printed; failures name one fixed check and
-category.
+The executable entry point refuses a direct live run. Tests can exercise the
+fixed plan with an injected offline runner and environment or saved-provider
+settings. Captured output is never printed; failures use fixed categories.
 """
 
 import hashlib
@@ -67,7 +66,8 @@ _ALLOWED_ENV = frozenset(
 _HELP = """\
 Usage: python -B checks/live_read_only.py --live [--saved] [--timeout SECONDS]
 
-Nine fixed read-only checks; --live and complete settings are required. --saved
+Direct live execution is blocked until these cases have artifact-bound approval.
+The offline harness describes nine fixed read-only checks. --saved
 takes no product pair from the environment: each child resolves the saved BBK
 profile itself and receives only ordinary OS settings plus BBK_CREDENTIALS.
 Without --saved the three URL/TOKEN pairs are required. Captured output is never
@@ -621,7 +621,6 @@ def main(
     """Run checks; without valid ``--live`` configuration nothing starts."""
     arguments = list(sys.argv[1:] if argv is None else argv)
     base = os.environ if environ is None else environ
-    execute = subprocess.run if runner is None else runner
     stdout = sys.stdout if out is None else out
     stderr = sys.stderr if err is None else err
     parsed = _parse(arguments)
@@ -635,6 +634,9 @@ def main(
     if not live:
         print("live-read-only: opt-in required; pass --live", file=stderr)
         return EXIT_USAGE
+    if runner is None:
+        print("live-read-only: blocked (artifact-bound approval required)", file=stderr)
+        return EXIT_USAGE
     config, problems = _load_config(base, saved=saved)
     if problems:
         for kind, name in problems:
@@ -642,7 +644,7 @@ def main(
         print("live-read-only: FAIL configuration", file=stderr)
         return EXIT_USAGE
     assert config is not None
-    return _run_plan(config, base, timeout=timeout, runner=execute, out=stdout)
+    return _run_plan(config, base, timeout=timeout, runner=runner, out=stdout)
 
 
 if __name__ == "__main__":
