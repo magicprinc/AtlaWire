@@ -179,7 +179,7 @@ def test_reviewed_wire_must_match_the_literal_registered_cli(tmp_path):
     assert _FROZEN._command(case, launcher, python, tmp_path, base) == (
         case["call"],
         None,
-        [case["wire"]],
+        [{**case["wire"], "status": 200}],
         ("https", "jira.example.com", 443),
     )
     case["wire"]["body"]["jql"] = "key = DEMO-2"
@@ -301,9 +301,9 @@ def test_a_saved_context_is_added_to_the_approved_wire(tmp_path):
         "/jira/secure/attachment/7/a.txt",
     ]
     recorded = [
-        ("GET", origin, "/jira/rest/api/2/attachment/7/content", {}, None),
-        ("GET", origin, "/jira/rest/api/2/attachment/7", {}, None),
-        ("GET", origin, "/jira/secure/attachment/7/a.txt", {}, None),
+        ("GET", origin, "/jira/rest/api/2/attachment/7/content", {}, None, 200),
+        ("GET", origin, "/jira/rest/api/2/attachment/7", {}, None, 200),
+        ("GET", origin, "/jira/secure/attachment/7/a.txt", {}, None, 200),
     ]
     assert _FROZEN._wire_matches(steps, recorded, origin)
     assert not _FROZEN._wire_matches(steps, recorded[:1], origin)
@@ -324,21 +324,29 @@ def test_actual_python_wire_must_match_the_approved_sequence():
     assert _FROZEN._wire_matches(
         expected,
         [
-            ("GET", origin, "/a", {"start": "1"}, None),
-            ("POST", origin, "/b", {}, {"jql": "x"}),
+            ("GET", origin, "/a", {"start": "1"}, None, 200),
+            ("POST", origin, "/b", {}, {"jql": "x"}, 200),
         ],
         origin,
     )
     assert not _FROZEN._wire_matches(
         expected,
         [
-            ("GET", origin, "/a", {"start": "2"}, None),
-            ("POST", origin, "/b", {}, {"jql": "x"}),
+            ("GET", origin, "/a", {"start": "2"}, None, 200),
+            ("POST", origin, "/b", {}, {"jql": "x"}, 200),
         ],
         origin,
     )
     assert not _FROZEN._wire_matches(
-        expected, [("GET", origin, "/a", {"start": "1"}, None)], origin
+        expected,
+        [
+            ("GET", origin, "/a", {"start": "1"}, None, 201),
+            ("POST", origin, "/b", {}, {"jql": "x"}, 200),
+        ],
+        origin,
+    )
+    assert not _FROZEN._wire_matches(
+        expected, [("GET", origin, "/a", {"start": "1"}, None, 200)], origin
     )
 
 
@@ -381,7 +389,7 @@ def test_the_prepared_request_shows_url_query_and_json_body():
     )
     assert not _FROZEN._wire_matches(
         [{"method": "GET", "path": "/a", "query": None, "body": None}],
-        [(method, origin, path, query, body)],
+        [(method, origin, path, query, body, 200)],
         origin,
     )
 
@@ -389,6 +397,20 @@ def test_the_prepared_request_shows_url_query_and_json_body():
         "POST", "https://jira.example.com/b", json={"jql": "x"}
     ).prepare()
     assert _FROZEN._request_fingerprint(posted)[4] == {"jql": "x"}
+
+
+def test_the_last_compare_page_requires_an_explicit_next_value():
+    case = {
+        "operation": "bitbucket.repository.compare-changes",
+        "expected": {"identities": ["src/a.py"], "last": True, "next": None},
+    }
+    without_next = {"values": [{"path": {"toString": "src/a.py"}}], "isLastPage": True}
+    explicit_null = {**without_next, "nextPageStart": None}
+
+    projected, complete = _FROZEN._observed(case, without_next, None)
+    assert "next" not in projected and complete is False
+    projected, complete = _FROZEN._observed(case, explicit_null, None)
+    assert projected["next"] is None and complete is True
 
 
 def test_absent_and_explicit_null_are_distinct():

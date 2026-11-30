@@ -178,7 +178,7 @@ def _command(case, cli, python, bundle, product_base):
         query, body = options.get("query"), options.get("body")
         destination = options.get("destination")
     _require(case["wire"] == _wire(described, arguments, query, body))
-    steps = [_context_relative(case["wire"], product_base)]
+    steps = [{**_context_relative(case["wire"], product_base), "status": 200}]
     if compatibility:
         # The fallback is a second approved HTTP request; a case that omits its
         # expected path cannot prove which file the server advertised.
@@ -198,17 +198,20 @@ def _command(case, cli, python, bundle, product_base):
             not in fallback["path"][len(f"/secure/attachment/{attachment_id}/") :]
         )
         steps.append(
-            _context_relative(
-                {
-                    "method": "GET",
-                    "path": f"/rest/api/2/attachment/{attachment_id}",
-                    "query": None,
-                    "body": None,
-                },
-                product_base,
-            )
+            {
+                **_context_relative(
+                    {
+                        "method": "GET",
+                        "path": f"/rest/api/2/attachment/{attachment_id}",
+                        "query": None,
+                        "body": None,
+                    },
+                    product_base,
+                ),
+                "status": 200,
+            }
         )
-        steps.append(_context_relative(fallback, product_base))
+        steps.append({**_context_relative(fallback, product_base), "status": 200})
     else:
         _require("fallback_wire" not in case)
     if binary:
@@ -276,8 +279,9 @@ def _run(case, call, destination, pair, env):
     original = requests.Session.send
 
     def recording_send(session, request, **options):
-        recorded.append(_request_fingerprint(request))
-        return original(session, request, **options)
+        response = original(session, request, **options)
+        recorded.append((*_request_fingerprint(request), response.status_code))
+        return response
 
     requests.Session.send = recording_send
     try:
@@ -324,7 +328,7 @@ def _wire_matches(expected, recorded, origin):
     """True only for the exact approved origin/method/path/query/body sequence."""
     if len(expected) != len(recorded):
         return False
-    for step, (method, actual_origin, path, query, body) in zip(
+    for step, (method, actual_origin, path, query, body, status) in zip(
         expected, recorded, strict=True
     ):
         step_query = {
@@ -335,6 +339,7 @@ def _wire_matches(expected, recorded, origin):
             or method != step["method"]
             or path != step["path"]
             or query != step_query
+            or status != step.get("status", 200)
         ):
             return False
         if body != step["body"]:
@@ -379,8 +384,10 @@ def _observed(case, payload, destination):
             else row.get("path", {}).get("toString")
             for row in payload.get("values", [])
         ]
-        observed["last"] = payload.get("isLastPage")
-        observed["next"] = payload.get("nextPageStart")
+        if "isLastPage" in payload:
+            observed["last"] = payload["isLastPage"]
+        if "nextPageStart" in payload:
+            observed["next"] = payload["nextPageStart"]
     if "output_sha256" in observed:
         expected = {**expected, "output_sha256": expected["sha256"]}
     projected = {
