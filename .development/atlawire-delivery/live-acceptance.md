@@ -1,6 +1,6 @@
-# Live tester handoff for AtlaWire 0.9.16
+# Live tester handoff for AtlaWire 0.9.17
 
-Status: **0.9.16 delivered: live acceptance 40/40, local deployment verified,
+Status: **0.9.17 delivered: live acceptance 40/40, local deployment verified,
 and the offline/installed gates green.** A later rerun still requires the
 signed-off preflight below. The tester executes approved rows and records
 observations; the maintainer reconciles the log against independent evidence
@@ -10,12 +10,12 @@ and owns defect triage.
 
 | Input | Value |
 |---|---|
-| Wheel source | `31aa27d`; Windows CPython 3.14.10, uv 0.13.10 |
-| Wheel file | `atlawire-0.9.16-py3-none-any.whl` |
-| Wheel SHA-256 | `e80bcdcccdbb8f4c2aff6fef132bbce5b80c93664d1c9ddff350c9a1cf0c8dfe` |
-| Exported runtime lock SHA-256 | `0722a5cb47911efab1eb040e26472dd7748d9bc8d92453627eda2885ff17ce19` |
-| Bound case sheet SHA-256 | `00572f7235e0a73d3f5d810a87cd0ca25bf5bc848d05df960695f520d10110ee` |
-| Local preflight record SHA-256 | `5bfcdda4c2c67dff8dc6889e3ccb326ef302538a7e606024dc40f8fddb0f14d3` |
+| Wheel source | `a4f477e`; Windows CPython 3.14.10, uv 0.13.10 |
+| Wheel file | `atlawire-0.9.17-py3-none-any.whl` |
+| Wheel SHA-256 | `7aa437f3fe044e590ad13e78ba3031fd7748e725e2516703de081b19fa635768` |
+| Exported runtime lock SHA-256 | `17c73a758848eaac0a7b8fbdcfef063e2aed0541f2aeeca28d1611542115c352` |
+| Bound case sheet SHA-256 | `7713e6a55f7b36cddf3c916ac957396f5cda826155087237910c60a09280442b` |
+| Local preflight record SHA-256 | `df6897cbdf1082de6e9fd63091305eabe4d042de805a21419dbb4c76ec2b181d` |
 | Installed launchers | `installed/Scripts/atlawire.exe` and `installed/Scripts/python.exe` relative to the candidate directory |
 | Deployment observations | Jira Server 8.22.2; Bitbucket Server 5.10.0; Confluence deployment version unobserved; 6.6.0 is a reference only |
 
@@ -189,10 +189,10 @@ JQL 2/10 and CQL 20/10 requests respectively (BBK/AtlaWire), including BBK's
 specified ordered synthetic identities. This is installed parity preflight
 evidence and does not admit a live differential row.
 
-The five reviewed nodes were also run live on the real deployment on 0.9.16:
+The five reviewed nodes were also run live on the real deployment on 0.9.17:
 JQL keys, CQL content IDs, indexed-search identities and one-file pinned grep
 matched exactly; the author-comments node was inconclusive because the reused
-fixture had no matching comment in both tools. The 0.9.16 product change is the
+fixture had no matching comment in both tools. The 0.9.17 product change is the
 archive-entry boundary and transport product context, outside those nodes.
 
 ## Detailed evidence and reconciliation
@@ -232,7 +232,7 @@ Detailed per-check logs are local under `checks/test-results/` for this run;
 they name an internal fixture, so they are not committed. This section is the
 sanitized tracked summary.
 
-- Source suite: 1415 passed and two POSIX permission skips (450.37 s) on
+- Source suite: 1418 passed and two POSIX permission skips (451.21 s) on
   CPython 3.14.10 with the installed 0.9.15 metadata visible. The skips are the
   documented POSIX credential-permission cases. A synthetic profile under the
   user's home had no broad read or write grant, was owned by the current user
@@ -257,9 +257,9 @@ sanitized tracked summary.
   redirect. The earlier 0.9.12 attempt failed because Jira metadata omits `id`;
   the committed rule accepts a same-origin `self` link and the failure remains
   in the local log.
-- Live acceptance on 0.9.16: **40/40** registered rows completed through CLI and
+- Live acceptance on 0.9.17: **40/40** registered rows completed through CLI and
   Python, with no missing or mismatched frozen field. The run was alone, bound
-  to preflight `5bfcdda4…`; Jira issue/JQL/comment/attachment, Confluence
+  to preflight `df6897cb…`; Jira issue/JQL/comment/attachment, Confluence
   page/CQL/attachment metadata and Bitbucket PR/compare/raw are covered.
 - Agent workflows: **30/30** documented CLI/Python tasks passed, including
   whoami, issue and page reads, CQL, spaces, projects/repos, file, blame,
