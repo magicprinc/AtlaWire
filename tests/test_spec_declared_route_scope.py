@@ -15,6 +15,7 @@ the same registry gate.
 import json
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import parse_qs, urlsplit
 
 import pytest
 from click.testing import CliRunner
@@ -47,9 +48,9 @@ def server():
             if length:
                 self.server.bodies.append(self.rfile.read(length))
             self.server.calls.append(self.path)
-            body = b'{"ok": true}'
+            body = self.server.response_body
             self.send_response(200)
-            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Type", self.server.media_type)
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
             self.wfile.write(body)
@@ -64,6 +65,8 @@ def server():
     httpd.daemon_threads = True
     httpd.calls = []
     httpd.bodies = []
+    httpd.response_body = b'{"ok": true}'
+    httpd.media_type = "application/json"
     thread = threading.Thread(target=httpd.serve_forever, daemon=True)
     thread.start()
     try:
@@ -90,6 +93,79 @@ def _invoke(product, argv, base):
             f"ATLAWIRE_{product.upper()}_TOKEN": TOKEN,
         },
     )
+
+
+@pytest.mark.parametrize(
+    ("operation_id", "product", "path", "query", "body"),
+    [
+        (
+            "jira.issue.issueidorkey",
+            "jira",
+            "/rest/api/2/issue/DEMO-42",
+            {},
+            None,
+        ),
+        (
+            "jira.search.post",
+            "jira",
+            "/rest/api/2/search",
+            {},
+            {"jql": "key = DEMO-42", "maxResults": 1, "fields": ["summary"]},
+        ),
+        (
+            "confluence.content.id",
+            "confluence",
+            "/rest/api/content/12345",
+            {},
+            None,
+        ),
+        (
+            "confluence.search",
+            "confluence",
+            "/rest/api/search",
+            {"cql": ["id = 12345"], "limit": ["1"]},
+            None,
+        ),
+        (
+            "bitbucket.projects.projectkey.repos.repositoryslug.pull-requests.pullrequestid",
+            "bitbucket",
+            "/rest/api/1.0/projects/DEMO/repos/example-repository/pull-requests/7",
+            {},
+            None,
+        ),
+        (
+            "bitbucket.repository.raw",
+            "bitbucket",
+            "/rest/api/1.0/projects/DEMO/repos/example-repository/raw/docs/README.md",
+            {"at": ["refs/heads/main"]},
+            None,
+        ),
+    ],
+)
+def test_advertised_read_example_dispatches_the_documented_request(
+    operation_id, product, path, query, body, monkeypatch, server, tmp_path
+):
+    httpd, base = server
+    monkeypatch.chdir(tmp_path)
+    binary = operation_id == "bitbucket.repository.raw"
+    if binary:
+        httpd.response_body = b"fixture bytes\n"
+        httpd.media_type = "application/octet-stream"
+    described = CliRunner().invoke(cli, ["--describe", operation_id])
+    assert described.exit_code == 0, described.output
+    executable, *args = json.loads(described.output)["example"]["argv"]
+    assert executable == "atlawire"
+
+    result = _invoke(product, args, base)
+
+    assert result.exit_code == 0, result.output
+    (requested,) = httpd.calls
+    target = urlsplit(requested)
+    assert target.path == path
+    assert parse_qs(target.query) == query
+    assert [json.loads(payload) for payload in httpd.bodies] == ([body] if body else [])
+    if binary:
+        assert (tmp_path / "demo-readme.md").read_bytes() == b"fixture bytes\n"
 
 
 def test_a_declared_route_is_still_reachable(server):

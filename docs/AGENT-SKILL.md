@@ -60,6 +60,52 @@ AtlaWire — read-only CLI к Jira, Confluence, Bitbucket. Никаких зап
 | Проверить доступ | `atlawire whoami --json` (алиас `atlawire selftest --json`) | по записи на продукт; exit 0 только если все три `ok: true`, иначе 1 |
 | Что делать при обрезке | смотри `truncated`, `complete`, `total`, `status` в JSON | `truncated=true` / `complete=false` значит «могло быть больше»: сузь запрос, подними `--limit`/`--max-pages`, для постраничных команд передай следующий `--start`; короткий список без признака обрезки не доказывает полноту |
 
+## Как вызвать любую операцию из реестра
+
+`atlawire operations` перечисляет все ID без сети. Для каждого ID
+`atlawire --describe <id>` — справочник по методу, пути, версии документации,
+входным параметрам, `scope` и `response.kind`. В Python те же данные доступны
+через `atlawire.list_operations()` и `atlawire.describe_operation(id)`.
+`example.argv` есть у выбранных операций: это массив аргументов с синтетическими
+ID; замени их значениями своего fixture. Для остальных используй `command` и
+следующие правила:
+
+- `arguments` → `--params '<JSON-объект>'`. Все path-параметры передавай
+  строками, даже числовые ID. Если их нет, передай `--params '{}'`.
+- `query` → `--query '<JSON-объект>'`; учитывай `required`, `type`, `enum`,
+  диапазоны и `query_rules`. Для объявленного `POST` передай `--body` по
+  схеме `body`. Например, `atlawire read jira.search.post --params '{}' --body
+  '{"jql":"key = DEMO-42","maxResults":1,"fields":["summary"]}'`.
+- `scope=admin` требует явного `--allow-admin` для JSON и соответствующих
+  прав на сервере. `response.kind=binary` требует `--out <новый файл>`:
+  существующий файл не перезаписывается, а успех возвращает размер и SHA-256.
+  Для `response.kind=json` форма ответа определяется сервером; для
+  остальных JSON-форм смотри также `required` и `items_required`.
+- `read` возвращает один ответ. Для следующей страницы используй
+  подтверждённый `startAt` (Jira), `start` из continuation (Confluence) или
+  `nextPageStart` (Bitbucket), если операция объявляет этот параметр.
+  `documented_version` — версия справочника; наличие плагина, права PAT и
+  поддержка маршрута зависят от deployment.
+
+То же чтение из сохранённого профиля в Python:
+
+```python
+from atlawire import read_operation
+from atlawire.credentials import load_saved_credentials
+
+pair = load_saved_credentials("jira", allow_http_loopback=False)
+page = read_operation(
+    "jira.search.post",
+    pair.base_url,
+    token=pair.token,
+    arguments={},
+    body={"jql": "key = DEMO-42", "maxResults": 1, "fields": ["summary"]},
+)
+```
+
+Для binary используй `atlawire.operations.read_binary` с `destination`; полный
+контракт Python и примеры параметров есть в [API.md](API.md).
+
 ## Рецепт: «кто использует X, где код, какие тикеты, кто делал, где дока»
 
 Одной команды для этого нет и не нужно: четыре вызова ниже **независимы** — запускай их

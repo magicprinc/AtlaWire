@@ -183,15 +183,39 @@ _QUERY_SURFACE_PATH = _MANIFEST_PATH.with_name("query_params.json")
 # WADL by tools/build_admin_surface.py.
 _ADMIN_SURFACE_PATH = _MANIFEST_PATH.with_name("admin_operations.json")
 
-# Safe example values for the canonical read examples. A missing entry means
-# the description returns no example rather than inventing an identifier.
-_EXAMPLE_ARGUMENTS: dict[str, dict[str, str]] = {
+# Selected invocations with synthetic fixture values, in CLI option order.
+_EXAMPLE_OPTIONS: dict[str, dict[str, dict[str, object] | str]] = {
     "bitbucket.repository.get": {
-        "projectKey": "DEMO",
-        "repositorySlug": "example-repository",
+        "--params": {"projectKey": "DEMO", "repositorySlug": "example-repository"},
     },
-    "confluence.space.get": {"spaceKey": "DEMO"},
-    "jira.project.get": {"projectIdOrKey": "DEMO"},
+    "bitbucket.repository.raw": {
+        "--params": {
+            "projectKey": "DEMO",
+            "repositorySlug": "example-repository",
+            "path": "docs/README.md",
+        },
+        "--query": {"at": "refs/heads/main"},
+        "--out": "demo-readme.md",
+    },
+    "bitbucket.projects.projectkey.repos.repositoryslug.pull-requests.pullrequestid": {
+        "--params": {
+            "projectKey": "DEMO",
+            "repositorySlug": "example-repository",
+            "pullRequestId": "7",
+        },
+    },
+    "confluence.content.id": {"--params": {"id": "12345"}},
+    "confluence.search": {
+        "--params": {},
+        "--query": {"cql": "id = 12345", "limit": 1},
+    },
+    "confluence.space.get": {"--params": {"spaceKey": "DEMO"}},
+    "jira.issue.issueidorkey": {"--params": {"issueIdOrKey": "DEMO-42"}},
+    "jira.project.get": {"--params": {"projectIdOrKey": "DEMO"}},
+    "jira.search.post": {
+        "--params": {},
+        "--body": {"jql": "key = DEMO-42", "maxResults": 1, "fields": ["summary"]},
+    },
 }
 
 
@@ -2110,23 +2134,24 @@ def _command(operation: _Operation) -> list[str]:
 
 
 def _example(operation: _Operation) -> dict[str, object]:
-    """Describe an offline invocation; never invent an unsafe identifier."""
-    values = _EXAMPLE_ARGUMENTS.get(operation.id)
-    names = {argument.name for argument in operation.arguments}
-    if values is None or set(values) != names:
+    """Show a synthetic example when one is maintained for this operation."""
+    options = _EXAMPLE_OPTIONS.get(operation.id)
+    if options is None:
         return {
             "note": (
-                "No safe placeholder is registered; pass the documented "
-                "arguments as a JSON object with --params."
+                "Use --params for path arguments, --query and --body for "
+                "declared inputs, and --out for a binary response."
             )
         }
-    return {
-        "argv": [
-            *_command(operation),
-            "--params",
-            json.dumps(values, separators=(",", ":")),
-        ]
-    }
+    argv = _command(operation)
+    for flag, value in options.items():
+        encoded = (
+            value
+            if isinstance(value, str)
+            else json.dumps(value, separators=(",", ":"))
+        )
+        argv.extend((flag, encoded))
+    return {"argv": argv}
 
 
 def describe_operation(operation_id: object) -> dict[str, object]:
