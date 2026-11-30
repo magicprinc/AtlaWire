@@ -772,7 +772,14 @@ def _same_origin_attachment_path(
     base: str, attachment_id: str, advertised: object
 ) -> str:
     """Return the base-origin ``/secure/attachment`` path metadata advertises."""
-    if not isinstance(advertised, str) or not advertised or len(advertised) > _MAX_PATH:
+    if (
+        not isinstance(advertised, str)
+        or not advertised
+        or len(advertised) > _MAX_PATH
+        or any(ord(char) < 0x20 or ord(char) == 0x7F for char in advertised)
+    ):
+        # Raw controls must be refused before urlsplit, which silently removes
+        # embedded tabs and line breaks and would request a different name.
         raise _attachment_fallback_error()
     try:
         target = urlsplit(advertised)

@@ -10,6 +10,21 @@ installation is from this checkout or from a wheel built here. The entries below
 the read-only surface: the initial command batch, the agent-facing batch (commits
 `2960a43..a4efee1`), and everything added up to `v0.9.1`.
 
+## [0.9.14] - 2026-11-30
+
+### Fixed
+
+- The Jira attachment fallback refuses raw control characters in the advertised
+  URL before parsing, so an embedded tab or line break cannot be stripped into
+  a different requested filename.
+
+### Changed
+
+- The acceptance preflight requires the receipt SHA-256 as well as the published
+  file digest, fingerprints the prepared request so a URL query or JSON body
+  cannot escape comparison, and treats any broad ACL grant (including read) as
+  a failure.
+
 ## [0.9.13] - 2026-11-30
 
 ### Fixed

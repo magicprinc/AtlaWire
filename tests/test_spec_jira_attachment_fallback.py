@@ -302,6 +302,42 @@ def test_metadata_without_a_usable_identity_is_refused(server, tmp_path, case):
     assert state.paths == [CONTENT_PATH, METADATA_PATH]
 
 
+def test_a_404_with_a_truncated_error_body_still_falls_back(server, tmp_path):
+    """The 404 status is authoritative once headers arrive.
+
+    A diagnostic body cut by the connection does not turn a readable attachment
+    into a failure; the fallback metadata and file checks still decide.
+    """
+    state, base = server
+    state.routes[CONTENT_PATH] = _reply(404, b'{"error":', declared_length=100)
+    state.routes[METADATA_PATH] = _reply(body=_metadata(base))
+    state.routes[SECURE_PATH] = _reply(body=CONTENT, media=CONTENT_TYPE)
+    destination = tmp_path / "attachment.bin"
+
+    _media, written, digest = _download(base, destination)
+
+    assert destination.read_bytes() == CONTENT
+    assert (written, digest) == (len(CONTENT), hashlib.sha256(CONTENT).hexdigest())
+    assert state.paths == [CONTENT_PATH, METADATA_PATH, SECURE_PATH]
+
+
+def test_a_raw_control_in_the_advertised_url_is_refused(server, tmp_path):
+    """A literal tab would be stripped by urlsplit and request another name."""
+    state, base = server
+    state.routes[CONTENT_PATH] = _reply(404, b"{}")
+    state.routes[METADATA_PATH] = _reply(
+        body=_metadata(base, content=f"{base}/secure/attachment/1/a\tb.txt")
+    )
+    state.routes[SECURE_PATH] = _reply(body=CONTENT, media=CONTENT_TYPE)
+    destination = tmp_path / "attachment.bin"
+
+    with pytest.raises(AtlaWireError):
+        _download(base, destination)
+
+    assert state.paths == [CONTENT_PATH, METADATA_PATH]
+    assert not destination.exists()
+
+
 def test_a_self_link_must_match_the_deployment_context():
     """Same origin is not enough: the link must use the saved context path."""
     base = "https://jira.example.com/jira"
