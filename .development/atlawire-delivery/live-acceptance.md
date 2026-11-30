@@ -117,30 +117,17 @@ the runner records the actual method, path, query and body of every request and
 fails the row on any difference from the frozen sequence; a permitted retry is
 still a recorded mismatch for review. For binary
 use `atlawire.operations.read_binary` and a separate new destination.
-For a Python row, set `$timeoutSeconds` to the row's timeout and use:
+For a Python row, set `$timeoutSeconds` to the row's timeout and use the
+checked-in supervisor:
 
 ```powershell
-$supervise = @'
-import json
-import subprocess
-import sys
-
-runner, bundle, case, approval, digest, timeout = sys.argv[1:]
-argv = [sys.executable, "-I", "-S", "-B", runner, "--bundle", bundle,
-        "--case", case, "--approval", approval, "--approval-sha256", digest]
-try:
-    completed = subprocess.run(argv, cwd=bundle, timeout=int(timeout), check=False,
-                               capture_output=True, text=True)
-except subprocess.TimeoutExpired:
-    # Discard any partial success line; publish exactly one timeout row.
-    print(json.dumps({"case": case, "execution": "timeout", "wire_observed": False}))
-    raise SystemExit(1) from None
-print(completed.stdout, end="")
-raise SystemExit(completed.returncode)
-'@
-& $python -I -S -B -c $supervise $frozenRunner $bundle $caseId `
+& $python -I -S -B checks/run_python_case.py $frozenRunner $bundle $caseId `
     $reviewedApproval $reviewedApprovalSha256 $timeoutSeconds
 ```
+
+The supervisor captures the child, publishes exactly one receipt, discards a
+partial success line on timeout, and emits one `blocked` row when the child
+exits 2 without stdout.
 
 `-S` prevents site initialization until the runner has verified the installed
 runtime fingerprint. It projects only selected fields, fails a row whose

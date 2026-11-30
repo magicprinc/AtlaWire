@@ -43,6 +43,7 @@ _LIVE = _load("live_read_only_checks", _ROOT / "checks" / "live_read_only.py")
 _PARITY = _load("bbk_live_parity_checks", _ROOT / "checks" / "test_bbk_live_parity.py")
 _SEMANTIC = _load("semantic_live_checks", _ROOT / "checks" / "e2e_semantic_live.py")
 _FROZEN = _load("frozen_live_case", _ROOT / "checks" / "run_frozen_live_case.py")
+_SUPERVISOR = _load("python_case_supervisor", _ROOT / "checks" / "run_python_case.py")
 
 JQL_ARRAY = [{"key": "DEMO-1"}, {"key": "DEMO-2"}]
 JQL_ENVELOPE = {"rows": JQL_ARRAY, "truncated": False, "total": 2}
@@ -184,6 +185,10 @@ def test_reviewed_wire_must_match_the_literal_registered_cli(tmp_path):
     )
     case["wire"]["body"]["jql"] = "key = DEMO-2"
 
+    with pytest.raises(_FROZEN.PreflightError):
+        _FROZEN._command(case, launcher, python, tmp_path, base)
+    case["wire"] = {**case["wire"], "body": {"jql": "key = DEMO-1", "startAt": False}}
+    case["call"] = [*case["call"][:-1], '{"jql":"key = DEMO-1","startAt":0}']
     with pytest.raises(_FROZEN.PreflightError):
         _FROZEN._command(case, launcher, python, tmp_path, base)
 
@@ -490,6 +495,32 @@ def test_a_missing_frozen_field_is_not_a_completed_case():
 
     assert projected["keys"] == ["DEMO-1"]
     assert complete is False  # ``next`` was not projected, so it cannot match
+
+
+def test_supervisor_publishes_exactly_one_timeout_row():
+    command = [
+        sys.executable,
+        "-c",
+        'import time; print(\'{"case":"x","execution":"completed"}\'); time.sleep(5)',
+    ]
+
+    line, code = _SUPERVISOR.supervise(command, "x", 1)
+
+    assert code == 1
+    assert json.loads(line) == {
+        "case": "x",
+        "execution": "timeout",
+        "wire_observed": False,
+    }
+
+
+def test_supervisor_publishes_a_blocked_row_for_a_preflight_exit():
+    command = [sys.executable, "-c", "raise SystemExit(2)"]
+
+    line, code = _SUPERVISOR.supervise(command, "x", 10)
+
+    assert code == 2
+    assert json.loads(line)["execution"] == "blocked"
 
 
 def test_legacy_smoke_refuses_an_unbound_direct_launch():

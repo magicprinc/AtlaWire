@@ -181,7 +181,7 @@ def _command(case, cli, python, bundle, product_base):
         arguments = options["arguments"]
         query, body = options.get("query"), options.get("body")
         destination = options.get("destination")
-    _require(case["wire"] == _wire(described, arguments, query, body))
+    _require(_same_value(case["wire"], _wire(described, arguments, query, body)))
     primary_status = 404 if compatibility else 200
     steps = [
         {**_context_relative(case["wire"], product_base), "status": primary_status}
