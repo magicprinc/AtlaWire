@@ -14,12 +14,15 @@ not replace opening the underlying issue, page, or file as evidence.
 
 ## Status and verified scope
 
+- `0.9.11` is the Windows local release candidate. See the
+  [changelog](CHANGELOG.md) and [delivery plan](.development/atlawire-delivery/PLAN.md)
+  for changes and acceptance status.
 - 92 visible read-only commands (`atlawire --catalog`) and 317 registered read
   operations (`atlawire operations`) are advertised. Only `jira.project.get`,
   `confluence.space.get` and `bitbucket.repository.get` are in the canonical
   `--catalog` operations list; the rest are reachable through `read <id>` and the
   existing commands. The registry includes three semantic-read POSTs. The
-  generic CLI route guard and the lower-level Python path checks differ
+  generic CLI and lower-level Python reads use the registered route inventory
   (see [Standard REST reads](#standard-rest-reads)). Content conversion can
   invoke installed macros and is not evidence of an effect-free deployment.
   Two explicit local writes exist: `login` saves one token to the credentials
@@ -41,7 +44,8 @@ not replace opening the underlying issue, page, or file as evidence.
   `pyright src` all pass. The `tests/` and `checks/` trees still carry known typing
   noise outside the release gate. `.github/workflows/ci.yml` runs static checks,
   the registry checks and the offline suite on Windows with Python 3.15 and an
-  editable install. That workflow does not verify the Python 3.14 wheel install.
+  editable install. A second job builds the wheel on CPython 3.14, installs it
+  with the locked runtime dependencies, and checks both installed launchers.
 - Live read-only checks passed on one self-hosted setup on 2026-11-23
   (`checks/e2e_param_matrix_report.md`: CLI check 32/32 observations, Jira/Confluence
   CLI 22/22 steps, parameter matrix PASS=70 CAP=8 GAP=3 DEFECT=0, REST matrix 86 rows

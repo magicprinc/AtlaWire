@@ -10,6 +10,26 @@ installation is from this checkout or from a wheel built here. The entries below
 the read-only surface: the initial command batch, the agent-facing batch (commits
 `2960a43..a4efee1`), and everything added up to `v0.9.1`.
 
+## [0.9.11] - 2026-11-30
+
+### Added
+
+- Windows CPython 3.14 CI job for lock freshness, a wheel build, and smoke
+  tests through the installed console script and Python module.
+- Runnable `--describe` examples for selected Jira, Confluence and Bitbucket
+  reads, and instructions for calling any registered operation from CLI or Python.
+
+### Fixed
+
+- Generic Python reads now use the same declared-route inventory as the CLI.
+  Jira search POST accepts documented `fields` and `validateQuery`.
+- Incomplete compressed bodies, inconsistent pagination evidence and recognizable
+  sign-in pages cannot be mistaken for complete reads or successful downloads.
+- Saved-profile replacement requires confirmation; login refuses a visible
+  prompt fallback and leaves the old profile intact if the replacement is too large.
+- Repository search shares its reported decoded-byte budget across repositories
+  and workers. Transfer, decompression and memory are separate from this metric.
+
 ## [0.9.10] - 2026-11-25
 
 ### Added
