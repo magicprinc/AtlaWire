@@ -802,7 +802,10 @@ GET по-прежнему передаются как есть, кроме audit
   поиск по многим репозиториям: `engine="index"` — один вызов плагина, `engine="bytes"` —
   regex по default-веткам (до `max_repos` репозиториев), `engine="auto"` выбирает index для
   литерала без regex-метасимволов и без glob-фильтров; `fetch="archive"` — один zip на
-  репозиторий с отказом от небезопасных имён и лимитами. Результат:
+  репозиторий с отказом от небезопасных имён. `max_bytes` — один лимит на весь вызов:
+  декодированные байты файлов и записей архива списываются с общего счётчика, а файл,
+  который не влезает, не учитывается и останавливает обход с `truncated`/`exhausted`.
+  Результат:
   `{rows, engine, fetch, status, truncated, complete, files_scanned, files_eligible,
   repositories_scanned, repositories_total, budget, limitations}`; строки —
   `{repo, path, line, text, text_truncated}`.

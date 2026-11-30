@@ -318,6 +318,19 @@ def test_the_hard_row_cap_reports_the_scan_as_incomplete(server, monkeypatch):
     assert result["files_eligible"] == 2
 
 
+def test_the_byte_budget_is_shared_across_repositories(server):
+    """A call-wide cap never exceeds the limit and says so when it cuts."""
+    _state, base = server
+
+    result = _search(base, max_bytes=40)
+
+    assert result["budget"]["bytes"] <= 40
+    assert result["truncated"] is True
+    assert result["budget"]["exhausted"] is True
+    assert result["complete"] is False
+    assert [row["repo"] for row in result["rows"]] == ["PRJ/alpha"]
+
+
 def test_the_byte_budget_keeps_rows_found_before_the_cut(server, monkeypatch):
     """The byte budget is a cap: keep earlier rows and report the cut."""
     _state, base = server
@@ -374,7 +387,7 @@ def test_a_deadline_expiring_during_the_last_read_is_a_timeout(monkeypatch):
         ignore_case=True,
         regex_timeout_s=1.0,
         max_files=10,
-        max_bytes=1000,
+        byte_budget=repo_search._ByteBudget(1000),
         deadline=5.0,
         allow_http_loopback=True,
     )

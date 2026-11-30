@@ -24,6 +24,7 @@ import zipfile
 from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from math import isfinite
+from threading import Lock
 from time import monotonic as _monotonic
 from typing import Literal, NamedTuple, TypedDict
 
@@ -99,6 +100,29 @@ _REGEX_META = re.compile(r"[\\^$.|?*+()\[\]{}]")
 _ZIP_ABSOLUTE = re.compile(r"^(?:/|\\\\|[A-Za-z]:)")
 
 
+class _ByteBudget:
+    """Charge decoded file bytes for one search call across every repository.
+
+    The budget belongs to the call, not to a repository: a file whose bytes do
+    not fit is not counted, ends the walk, and marks the result capped. Parallel
+    workers share the same counter, so the aggregate can never exceed the limit.
+    """
+
+    def __init__(self, limit: int) -> None:
+        self.limit = limit
+        self.used = 0
+        self.capped = False
+        self._lock = Lock()
+
+    def charge(self, amount: int) -> bool:
+        with self._lock:
+            if self.used + amount > self.limit:
+                self.capped = True
+                return False
+            self.used += amount
+            return True
+
+
 class _SearchBudgetExceeded(Exception):
     """The shared call budget, not the regex limit, ended one evaluation.
 
@@ -172,8 +196,13 @@ def search_repositories(
 
     ``fetch="archive"`` is only valid with the ``bytes`` engine and downloads
     one zip archive per repository. Archive entries are bounded by
-    ``max_bytes`` per entry and in total, by ``max_files`` entries, and unsafe
-    names (absolute, parent-relative, backslash, directory) are rejected.
+    ``max_files`` entries, and unsafe names (absolute, parent-relative,
+    backslash, directory) are rejected.
+
+    ``max_bytes`` is one cap for the whole call, not per repository: decoded
+    file or archive-entry bytes are charged to a shared counter, a file that
+    would cross the cap is not counted and ends its walk, and the result then
+    reports ``truncated``/``exhausted``. Parallel workers share that counter.
 
     ``workers`` above 1 runs repositories in parallel; each worker owns its own
     session, and results merge in repository order so output stays
@@ -411,6 +440,7 @@ def _bytes_search(
     # The budget covers repository enumeration as well: time spent listing has
     # already been spent by the caller waiting for this call.
     deadline = _monotonic() + timeout_s
+    byte_budget = _ByteBudget(max_bytes)
 
     def check_budget() -> None:
         if _remaining(deadline) is None:
@@ -457,6 +487,7 @@ def _bytes_search(
             regex_timeout_s=regex_timeout_s,
             max_files=max_files,
             max_bytes=max_bytes,
+            byte_budget=byte_budget,
             deadline=deadline,
             allow_http_loopback=allow_http_loopback,
         )
@@ -466,7 +497,6 @@ def _bytes_search(
     rows: list[RepoSearchRow] = []
     files_scanned = 0
     files_eligible = 0
-    bytes_used = 0
     timed_out = False
     file_capped = False
     byte_capped = False
@@ -478,12 +508,13 @@ def _bytes_search(
         rows.extend(outcome.rows)
         files_scanned += outcome.files_scanned
         files_eligible += outcome.files_eligible
-        bytes_used += outcome.bytes_used
         timed_out = timed_out or outcome.timed_out
         file_capped = file_capped or outcome.file_capped
         byte_capped = byte_capped or outcome.byte_capped
     unstarted = len(outcomes) - started
     timed_out = timed_out or unstarted > 0
+    bytes_used = byte_budget.used
+    byte_capped = byte_capped or byte_budget.capped
 
     truncated = (
         len(rows) > limit
@@ -570,6 +601,7 @@ def _scan_repository(
     regex_timeout_s: float,
     max_files: int,
     max_bytes: int,
+    byte_budget: _ByteBudget,
     deadline: float,
     allow_http_loopback: bool,
 ) -> _RepoOutcome:
@@ -590,6 +622,7 @@ def _scan_repository(
             regex_timeout_s=regex_timeout_s,
             max_files=max_files,
             max_bytes=max_bytes,
+            byte_budget=byte_budget,
             deadline=deadline,
             allow_http_loopback=allow_http_loopback,
         )
@@ -603,7 +636,7 @@ def _scan_repository(
         ignore_case=ignore_case,
         regex_timeout_s=regex_timeout_s,
         max_files=max_files,
-        max_bytes=max_bytes,
+        byte_budget=byte_budget,
         deadline=deadline,
         allow_http_loopback=allow_http_loopback,
     )
@@ -638,7 +671,7 @@ def _scan_files(
     ignore_case: bool,
     regex_timeout_s: float,
     max_files: int,
-    max_bytes: int,
+    byte_budget: _ByteBudget,
     deadline: float,
     allow_http_loopback: bool,
 ) -> _RepoOutcome:
@@ -692,12 +725,12 @@ def _scan_files(
                     rows, scanned, eligible, bytes_used, True, file_capped, byte_capped
                 )
             payload = raw.encode("utf-8")
-            bytes_used += len(payload)
-            if bytes_used > max_bytes:
-                # The byte budget is a cap, not a read failure: keep the rows
-                # already found and let the caller see the incomplete result.
+            if not byte_budget.charge(len(payload)):
+                # The byte budget is a cap, not a read failure: this file is
+                # not counted, earlier rows stay, and the result says capped.
                 byte_capped = True
                 break
+            bytes_used += len(payload)
             try:
                 matched = _match_rows(
                     repo,
@@ -738,6 +771,7 @@ def _scan_archive(
     regex_timeout_s: float,
     max_files: int,
     max_bytes: int,
+    byte_budget: _ByteBudget,
     deadline: float,
     allow_http_loopback: bool,
 ) -> _RepoOutcome:
@@ -789,10 +823,10 @@ def _scan_archive(
                 raise AtlaWireError(
                     f"Archive entry exceeds the {max_bytes}-byte budget."
                 )
-            bytes_used += len(raw)
-            if bytes_used > max_bytes:
+            if not byte_budget.charge(len(raw)):
                 byte_capped = True
                 break
+            bytes_used += len(raw)
             try:
                 text = raw.decode("utf-8")
             except UnicodeDecodeError:
