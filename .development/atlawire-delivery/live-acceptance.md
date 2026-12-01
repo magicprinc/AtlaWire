@@ -216,7 +216,7 @@ profile. Of 317 operations, 231 were sent and 86 were not: 83 lack a safe anchor
 
 | Outcome | Count | Meaning |
 |---|---|---|
-| 200 | 152 | route returned data for the approved anchors |
+| 200 | 153 | route returned data for the approved anchors |
 | 4xx | 76 | admin permission or a missing resource; no write attempted |
 | 5xx | 2 | Confluence `descendant/type` 501 and `longtask/{id}` 500, server-side |
 | server contract | 1 | Bitbucket `admin/mail-server/sender-address` returns an unquoted string under `application/json`; the envelope still carries the value in `body` |

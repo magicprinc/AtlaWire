@@ -74,7 +74,7 @@ one `Error:` line).
    conclude that no operation exists. Pointed at `atlawire operations`.
 
 Verified after the edits: the documented Python example ran against the saved
-profile and printed `AD-6681 6` (key and status id) without exposing the token.
+profile and printed the issue key and its status id without exposing the token.
 
 ## Round 3 — option variants and the Python path (21 tasks, 45 CLI + 19 library calls)
 

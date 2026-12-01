@@ -17,6 +17,7 @@ response body.
 
 import argparse
 import json
+import os
 import sys
 import tempfile
 from collections import Counter, defaultdict
@@ -30,66 +31,34 @@ from atlawire.operations import list_operations, read_binary
 
 PER_CALL_TIMEOUT = 25
 
-JIRA_ANCHORS = {
-    "issueIdOrKey": "AD-6681",
-    "projectIdOrKey": "AD",
-    "projectKeyOrId": "AD",
-    "projectKey": "AD",
-    "issueId": "58931",
-    "commentId": "82256",
-    "attachmentId": "30128",
-    "issueLinkTypeId": "10000",
-    "projectTypeKey": "software",
-    "issueTypeId": "10002",
-    "issueType": "10002",
-    "versionId": "15010",
-    "idOrKey": "AD",
-    "type": "issuetype",
-}
-CONFLUENCE_ANCHORS = {
-    "spaceKey": "PLATFORM",
-    "contentId": "148280458",
-    "id": "148280458",
-    "type": "page",
-    "to": "current",
-    "version": "17",
-    "groupName": "1c-vpn-restricted",
-    "operationKey": "read",
-}
-BITBUCKET_ANCHORS = {
-    "projectKey": "BIL",
-    "repositorySlug": "billing-api",
-    "pullRequestId": "424",
-    "commitId": "9d9e06ae04ef4b7f96ca28cd9dc09197bc00a994",
-    "path": "build.gradle",
-    "scmId": "git",
-    "userSlug": "a.abakarov",
-    "permission": "PROJECT_READ",
-    "loggerName": "com.atlassian",
-    "hookKey": (
-        "com.atlassian.bitbucket.server.bitbucket-bundled-hooks:"
-        "all-approvers-merge-check"
-    ),
-}
-# The bare ``id`` argument means a different resource per route, so it is
-# resolved from the registered path template rather than from the name alone.
-PATH_ID_ANCHORS = {
-    "jira": (
-        ("/attachment/", "30128"),
-        ("/comment/", "82256"),
-        ("/component/", "14102"),
-        ("/issuetype/", "10002"),
-        ("/version/", "15010"),
-        ("/status/", "1"),
-        ("/priority/", "1"),
-        ("/resolution/", "10400"),
-    ),
-}
-ANCHORS = {
-    "jira": JIRA_ANCHORS,
-    "confluence": CONFLUENCE_ANCHORS,
-    "bitbucket": BITBUCKET_ANCHORS,
-}
+# Real anchors are deployment-specific and must not be committed. Put them in a
+# local JSON file and pass --anchors (or ATLAWIRE_LIVE_ANCHORS):
+#
+#   {"jira": {"issueIdOrKey": "DEMO-1", ...},
+#    "confluence": {"spaceKey": "DEMO", ...},
+#    "bitbucket": {"projectKey": "DEMO", "repositorySlug": "widgets", ...},
+#    "path_ids": {"jira": [["/attachment/", "1"], ["/comment/", "1"]]}}
+#
+# Without the file every operation stays ``no-fixture``; nothing is guessed.
+ANCHORS: dict[str, dict[str, str]] = {}
+PATH_ID_ANCHORS: dict[str, list[tuple[str, str]]] = {}
+
+
+def load_anchors(path):
+    """Read the local anchor table and install it for this run."""
+    global ANCHORS, PATH_ID_ANCHORS
+    document = json.loads(path.read_text(encoding="utf-8"))
+    ANCHORS = {
+        product: {
+            str(name): str(value)
+            for name, value in (document.get(product) or {}).items()
+        }
+        for product in ("jira", "confluence", "bitbucket")
+    }
+    PATH_ID_ANCHORS = {
+        product: [(str(marker), str(value)) for marker, value in rules]
+        for product, rules in (document.get("path_ids") or {}).items()
+    }
 
 
 def _path_id(product, path):
@@ -101,7 +70,9 @@ def _path_id(product, path):
 
 def resolve(operation):
     """Return the argument mapping, or ``None`` when an anchor is missing."""
-    anchors = ANCHORS[operation["product"]]
+    anchors = ANCHORS.get(operation["product"])
+    if not anchors:
+        return None
     arguments = {}
     for field in operation["arguments"]:
         name = str(field["name"])
@@ -169,7 +140,10 @@ def call(operation, arguments, pair, destination):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--json")
+    parser.add_argument("--anchors", default=os.environ.get("ATLAWIRE_LIVE_ANCHORS"))
     args = parser.parse_args(argv)
+    if args.anchors:
+        load_anchors(Path(args.anchors))
     pairs = {
         product: load_saved_credentials(product, allow_http_loopback=False)
         for product in ("jira", "confluence", "bitbucket")
