@@ -10,12 +10,12 @@ and owns defect triage.
 
 | Input | Value |
 |---|---|
-| Wheel source | `3d93a4f`; Windows CPython 3.14.10, uv 0.13.10 |
+| Wheel source | `cee7a95`; Windows CPython 3.14.10, uv 0.13.10 |
 | Wheel file | `atlawire-0.9.19-py3-none-any.whl` |
-| Wheel SHA-256 | `0f1470fffd94303c64d60ec2967dc79fa0d7387c1893ab4b8d3d38b305889e2e` |
+| Wheel SHA-256 | `b8e5cd77c38dd5261dcb04ae5f8657daf0057fa6d45944db52c8345cc713377f` |
 | Exported runtime lock SHA-256 | `16786b3060e2e3c3fe9317f781a8300d7e33c8e2976ecae6023f5fa72fb2ab6d` |
 | Bound case sheet SHA-256 | `d1822a72a1363c8d0f86b9cf5bb1a8228554b9ccc6ab1b0c55e5a05f89238ff4` |
-| Local preflight record SHA-256 | `c1115193e000ea58727ddb499dd7ca42ff1f1f73a440c1763dfe4812395a9185` |
+| Local preflight record SHA-256 | `c6b8ea200922bc9b4156a3fb00f325beb7b15e95743722cb6f22368dc23f732f` |
 | Installed launchers | `installed/Scripts/atlawire.exe` and `installed/Scripts/python.exe` relative to the candidate directory |
 | Deployment observations | Jira Server 8.22.2; Bitbucket Server 5.10.0; Confluence deployment version unobserved; 6.6.0 is a reference only |
 
@@ -271,7 +271,7 @@ sanitized tracked summary.
   in the local log.
 - Live acceptance on 0.9.19: **40/40** registered rows completed through CLI and
   Python, with no missing or mismatched frozen field. The run was alone, bound
-  to preflight `c1115193…`; Jira issue/JQL/comment/attachment, Confluence
+  to preflight `c6b8ea20…`; Jira issue/JQL/comment/attachment, Confluence
   page/CQL/attachment metadata and Bitbucket PR/compare/raw are covered.
 - The 40-row run used `checks/run_acceptance.py`: every Python row went through
   `checks/run_python_case.py` with the row's own 60 s timeout, and every CLI row
@@ -280,6 +280,12 @@ sanitized tracked summary.
   `wire_observed=false`. The wheel, preflight and sheet are unchanged. The
   approval file carries the label `owner-authorized primary self-review
   2026-11-30`, so this is an owner-authorized run, not an independent sign-off.
+- Live acceptance on 0.9.19: the batch returned **39 completed and one
+  `error`** (`jira-comment-page-python`, six seconds, no observation). The
+  single-row supervisor then completed that case on the same wheel with
+  `wire_match=true`, one request and the exact frozen ids; the identical
+  0.9.18 case had passed. The failure is recorded as a transient, not a
+  product defect, and the original `error` receipt stays in the batch file.
 - Agent workflows: **30/30** documented CLI/Python tasks passed, including
   whoami, issue and page reads, CQL, spaces, projects/repos, file, blame,
   commits, PR files/diff, indexed search and pinned grep.

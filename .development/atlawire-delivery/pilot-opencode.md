@@ -120,10 +120,41 @@ message was checked and rejected: the CLI prints `Unknown operation ID.` versus
 `Expected a JSON object without duplicate keys.` The server's echoed `expand`
 field listing available expansions is server behaviour, not a guide defect.
 
+## Round 4 — Python path and the two changed surfaces (13 tasks, 20 CLI + 46 library calls)
+
+Result: **13/13 PASS (100%)**, no PARTIAL or BLOCKED, on 0.9.19. Verified from
+the guide alone: three saved credential pairs resolving in process; library
+`read_operation` for Jira/Confluence/Bitbucket matching the CLI value for the same
+operation; a declared query with `maxResults`; `read_binary` returning 35,235
+bytes with a SHA-256 matching the file on disk; 317 operations listed and one
+binary plus one POST operation described; an offline bounded failure exposing
+`category`/`http_status`/`detail`; `pr-review` default 12,669 diff characters
+versus 2,000 with `--max-diff-chars 2000` and `text_truncated: true`; a commit
+carrying an 11-character display id and the 40-character hash; the `read`
+envelope for a successful page and for an unknown id (exit 2); and `-I -B`
+hygiene from a temporary directory with a bogus `PYTHONPATH`.
+
+Defects found and fixed after the round:
+
+1. The guide said `list_operations()` prints; it returns a list and the CLI
+   `operations` prints. Corrected.
+2. `read --query` without `--params` is refused with the generic "The read
+   command line is invalid."; the guide never said `--params` is required. Now
+   stated explicitly with the `--params '{}'` recipe.
+3. The new `error.detail` field was absent from both envelope descriptions.
+   Documented, including that it stays `null` when there is no documented reason.
+4. `--markdown` reported a fixed `262144 bytes` truncation figure regardless of
+   `--max-diff-chars`. The note now reports the returned and total byte counts,
+   covered by an end-to-end test.
+
+The pilot also observed the deployed wheel change under it (0.9.18 to 0.9.19)
+mid-round and re-verified every task afterwards; that is a harness scheduling
+lesson, not a product defect.
+
 ## Limits of this pilot
 
-One agent, one session, one Windows host, one saved read-only profile. Across the
-three rounds the pilot covered 46 distinct checks (5 + 20 + 21), which meets the
-20–30 per-host sampling target, but only three library read calls and one binary
-call exercise the Python path. No rollback, DSH or Command Code pilot was run
+One agent per round, one Windows host, one saved read-only profile. Across the
+four rounds the pilot covered 59 distinct checks (5 + 20 + 21 + 13), above the
+20–30 per-host sampling target, with the Python path exercised by three library
+reads, one binary read, registry introspection and offline refusals. No rollback, DSH or Command Code pilot was run
 here.
