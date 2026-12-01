@@ -211,16 +211,23 @@ transport product context, outside those nodes.
 
 `checks/live_operation_matrix.py` executed every registered GET whose path
 arguments resolve from the curated anchors, once each, read-only, with the saved
-profile. Of 317 operations, 205 were sent and 112 were not: 109 lack a safe
-anchor (the tool refuses before sending) and 3 are the semantic POSTs.
+profile. Of 317 operations, 231 were sent and 86 were not: 83 lack a safe anchor
+(the tool refuses before sending) and 3 are the semantic POSTs.
 
 | Outcome | Count | Meaning |
 |---|---|---|
-| 200 | 132 | route returned data for the approved anchors |
-| 4xx | 70 | admin permission or anchor mismatch; no write attempted |
+| 200 | 152 | route returned data for the approved anchors |
+| 4xx | 76 | admin permission or a missing resource; no write attempted |
 | 5xx | 2 | Confluence `descendant/type` 501 and `longtask/{id}` 500, server-side |
 | server contract | 1 | Bitbucket `admin/mail-server/sender-address` returns an unquoted string under `application/json`; the envelope still carries the value in `body` |
 | transport/other error | 0 | — |
+
+Anchors were collected through the authenticated browser session (Jira field,
+status, priority, resolution, issue-type, version and component lists; Confluence
+space, group, attachment and content ids; Bitbucket project, repository, pull
+request, commit, user, hook key, `scmId` and path). Administrative catalogues that
+the session cannot read (Jira schemes, screens, filters, dashboards; Confluence
+webhooks; Bitbucket logs) stay unsent instead of being guessed.
 
 This is route-level live evidence, not proof that each response shape is
 correct: a 200 confirms the route, the query binding and the reader's decoding,

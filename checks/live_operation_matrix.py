@@ -40,8 +40,11 @@ JIRA_ANCHORS = {
     "attachmentId": "30128",
     "issueLinkTypeId": "10000",
     "projectTypeKey": "software",
-    "issueTypeId": "10001",
+    "issueTypeId": "10002",
+    "issueType": "10002",
+    "versionId": "15010",
     "idOrKey": "AD",
+    "type": "issuetype",
 }
 CONFLUENCE_ANCHORS = {
     "spaceKey": "PLATFORM",
@@ -50,6 +53,8 @@ CONFLUENCE_ANCHORS = {
     "type": "page",
     "to": "current",
     "version": "17",
+    "groupName": "1c-vpn-restricted",
+    "operationKey": "read",
 }
 BITBUCKET_ANCHORS = {
     "projectKey": "BIL",
@@ -57,6 +62,28 @@ BITBUCKET_ANCHORS = {
     "pullRequestId": "424",
     "commitId": "9d9e06ae04ef4b7f96ca28cd9dc09197bc00a994",
     "path": "build.gradle",
+    "scmId": "git",
+    "userSlug": "a.abakarov",
+    "permission": "PROJECT_READ",
+    "loggerName": "com.atlassian",
+    "hookKey": (
+        "com.atlassian.bitbucket.server.bitbucket-bundled-hooks:"
+        "all-approvers-merge-check"
+    ),
+}
+# The bare ``id`` argument means a different resource per route, so it is
+# resolved from the registered path template rather than from the name alone.
+PATH_ID_ANCHORS = {
+    "jira": (
+        ("/attachment/", "30128"),
+        ("/comment/", "82256"),
+        ("/component/", "14102"),
+        ("/issuetype/", "10002"),
+        ("/version/", "15010"),
+        ("/status/", "1"),
+        ("/priority/", "1"),
+        ("/resolution/", "10400"),
+    ),
 }
 ANCHORS = {
     "jira": JIRA_ANCHORS,
@@ -65,15 +92,25 @@ ANCHORS = {
 }
 
 
+def _path_id(product, path):
+    for marker, value in PATH_ID_ANCHORS.get(product, ()):
+        if marker in path:
+            return value
+    return None
+
+
 def resolve(operation):
     """Return the argument mapping, or ``None`` when an anchor is missing."""
     anchors = ANCHORS[operation["product"]]
     arguments = {}
     for field in operation["arguments"]:
         name = str(field["name"])
-        if name not in anchors:
+        value = anchors.get(name)
+        if value is None and name == "id":
+            value = _path_id(operation["product"], operation["path"])
+        if value is None:
             return None
-        arguments[name] = anchors[name]
+        arguments[name] = value
     return arguments
 
 
