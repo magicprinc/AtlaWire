@@ -85,12 +85,15 @@ Output and failure shape:
 - **Errors.** Expected failures never print a traceback and never include the bearer
   token. A usage error prints Click's usage block (several lines ending with one
   `Error: …` line) and exits `2`; a runtime read failure from a legacy command
-  prints one `Error: …` line on stderr and exits `1`; `read`/`read-operation` print
-  one JSON envelope and may include a bounded server `body` for an arrived HTTP
-  response. An empty `--query '{}'` or `--params '{}'` is accepted when the
-  operation declares no such field; an unknown field name or a wrong type is
-  refused before the request. `whoami` prints the complete JSON and exits `1` when
-  any product is not `ok`.
+  prints one `Error: …` line on stderr, with the documented server reason on a
+  second line when there is one, and exits `1`; `read`/`read-operation` print one
+  JSON envelope with `error.detail` and may include a bounded server `body` for an
+  arrived HTTP response. `--params` is required on `read`/`read-operation`: send
+  `--params '{}'` even when the operation declares no path argument, including
+  when only `--query` is used. An empty `--query '{}'` or `--params '{}'` is
+  accepted when the operation declares no such field; an unknown field name or a
+  wrong type is refused before the request. `whoami` prints the complete JSON and
+  exits `1` when any product is not `ok`.
 
 ## Short aliases and new commands
 
@@ -132,9 +135,10 @@ C:/Z/py/.venv/Scripts/python.exe -I -B -c "import atlawire; from atlawire.creden
 body=None)` runs exactly one registered read and returns the decoded server
 object; `atlawire.operations.read_binary(operation_id, base_url, token=…,
 arguments=…, destination=…)` publishes one file and returns its receipt.
-`atlawire.operations.list_operations()` prints the registered inventory without
-a request, and `atlawire.describe_operation(id)` gives one operation's method,
-path, arguments and response kind.
+`atlawire.operations.list_operations()` returns the registered inventory as a
+list without a request (`atlawire operations` is the CLI form that prints it),
+and `atlawire.describe_operation(id)` returns one operation's method, path,
+arguments, response kind, `command` and `example`.
 
 The editable checkout install is not the verified artifact. The exact deployed
 wheel, its SHA-256 and the rollback are in
@@ -384,9 +388,11 @@ Output is JSON. Successful calls print the parsed JSON value, or `null` for
 HTTP 204. Calls are page-first: one response per call, no
 automatic full scan. An error prints one JSON object with `ok:false` and
 `error.status`, `error.code`, `error.classification`, `error.message`,
-`error.path`, `error.content_type`, `error.body`, and `error.body_json` when the
-body parses. Read page metadata from the response; do not assume a page is
-complete.
+`error.detail`, `error.path`, `error.content_type`, `error.body`, and
+`error.body_json` when the body parses. `error.detail` is the documented reason a
+rejected request gave, bounded and redacted, or `null` when there is none — on a
+Jira 400 it carries the server's own sentence while `error.message` stays generic.
+Read page metadata from the response; do not assume a page is complete.
 
 ### Identity: check all three pairs
 

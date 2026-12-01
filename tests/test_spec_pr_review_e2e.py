@@ -175,3 +175,28 @@ def test_pr_review_rejects_an_oversized_url_without_a_traceback(server):
     assert result.returncode != 0
     assert "Traceback" not in result.stderr
     assert "pull-requests" in result.stderr
+
+
+def test_pr_review_markdown_reports_the_actual_diff_budget(server):
+    """The note must name the requested bound, not the server constant."""
+    base, credentials = server
+    result = _run(
+        [
+            "pr-review",
+            "PRJ/widgets",
+            "5",
+            "--markdown",
+            "--max-diff-chars",
+            "5",
+            "--base-url",
+            base,
+            "--token-from-env",
+            "--allow-http-loopback",
+        ],
+        base=base,
+        credentials=credentials,
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert "Diff text truncated to 5 of" in result.stdout
+    assert "262144" not in result.stdout

@@ -2476,7 +2476,9 @@ def render_markdown(packet: PrReviewPacket) -> str:
             lines += [
                 "",
                 (
-                    f"_Diff text truncated to {DIFF_TEXT_BYTES_LIMIT} bytes; "
+                    "_Diff text truncated to "
+                    f"{packet['diff']['text_returned_bytes']} of "
+                    f"{packet['diff']['text_bytes']} bytes; "
                     "line counts still come from the full validated response._"
                 ),
             ]

@@ -1,4 +1,4 @@
-# Live tester handoff for AtlaWire 0.9.18
+# Live tester handoff for AtlaWire 0.9.19
 
 Status: **0.9.18 delivered: live acceptance 40/40, local deployment verified,
 and the offline/installed gates green.** A later rerun still requires the
@@ -10,12 +10,12 @@ and owns defect triage.
 
 | Input | Value |
 |---|---|
-| Wheel source | `580272a`; Windows CPython 3.14.10, uv 0.13.10 |
-| Wheel file | `atlawire-0.9.18-py3-none-any.whl` |
-| Wheel SHA-256 | `8c580b4d9209434fe9c98330749578c57a54f7b4bbe668ca3a906b818dad1ea4` |
-| Exported runtime lock SHA-256 | `9acbc1d1ac33df366d7ed0f56f77b938ec2b94cd99ff7e3f38f28ef64d2ce234` |
-| Bound case sheet SHA-256 | `2e1af061075a7c43dddf7e64aced7f1f57b27ecd1d3296024c311f9517a61cdc` |
-| Local preflight record SHA-256 | `8125aad3e081e9778706ce726dba3d00ae874af88af0933f5cc94891f7f590e3` |
+| Wheel source | `3d93a4f`; Windows CPython 3.14.10, uv 0.13.10 |
+| Wheel file | `atlawire-0.9.19-py3-none-any.whl` |
+| Wheel SHA-256 | `0f1470fffd94303c64d60ec2967dc79fa0d7387c1893ab4b8d3d38b305889e2e` |
+| Exported runtime lock SHA-256 | `16786b3060e2e3c3fe9317f781a8300d7e33c8e2976ecae6023f5fa72fb2ab6d` |
+| Bound case sheet SHA-256 | `d1822a72a1363c8d0f86b9cf5bb1a8228554b9ccc6ab1b0c55e5a05f89238ff4` |
+| Local preflight record SHA-256 | `c1115193e000ea58727ddb499dd7ca42ff1f1f73a440c1763dfe4812395a9185` |
 | Installed launchers | `installed/Scripts/atlawire.exe` and `installed/Scripts/python.exe` relative to the candidate directory |
 | Deployment observations | Jira Server 8.22.2; Bitbucket Server 5.10.0; Confluence deployment version unobserved; 6.6.0 is a reference only |
 
@@ -244,7 +244,7 @@ Detailed per-check logs are local under `checks/test-results/` for this run;
 they name an internal fixture, so they are not committed. This section is the
 sanitized tracked summary.
 
-- Source suite: 1420 passed and two POSIX permission skips (452.67 s) on
+- Source suite: 1433 passed and two POSIX permission skips (452.16 s) on
   CPython 3.14.10 with the installed 0.9.15 metadata visible. The skips are the
   documented POSIX credential-permission cases. A synthetic profile under the
   user's home had no broad read or write grant, was owned by the current user
@@ -269,9 +269,9 @@ sanitized tracked summary.
   redirect. The earlier 0.9.12 attempt failed because Jira metadata omits `id`;
   the committed rule accepts a same-origin `self` link and the failure remains
   in the local log.
-- Live acceptance on 0.9.18: **40/40** registered rows completed through CLI and
+- Live acceptance on 0.9.19: **40/40** registered rows completed through CLI and
   Python, with no missing or mismatched frozen field. The run was alone, bound
-  to preflight `8125aad3…`; Jira issue/JQL/comment/attachment, Confluence
+  to preflight `c1115193…`; Jira issue/JQL/comment/attachment, Confluence
   page/CQL/attachment metadata and Bitbucket PR/compare/raw are covered.
 - The 40-row run used `checks/run_acceptance.py`: every Python row went through
   `checks/run_python_case.py` with the row's own 60 s timeout, and every CLI row
