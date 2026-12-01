@@ -210,7 +210,12 @@ from atlawire.operations import (
     read_operation,
     require_declared_route,
 )
-from atlawire.pr_review import collect_pr_review, parse_pr_link, render_markdown
+from atlawire.pr_review import (
+    bound_diff_text,
+    collect_pr_review,
+    parse_pr_link,
+    render_markdown,
+)
 from atlawire.repo_grep import (
     GREP_LIMIT_DEFAULT,
     GREP_LIMIT_MAX,
@@ -277,6 +282,7 @@ def _error_envelope(
     body: str | None = None,
     body_json: object = None,
     body_truncated: bool = False,
+    detail: str | None = None,
 ) -> dict[str, object]:
     """Build the one machine-readable error envelope."""
     return {
@@ -287,6 +293,7 @@ def _error_envelope(
             "code": code,
             "classification": classification,
             "message": message,
+            "detail": detail,
             "path": path,
             "content_type": None,
             "body": body,
@@ -1059,6 +1066,7 @@ def read_operation_command(
                     message=str(exc),
                     status=exc.http_status,
                     classification=exc.category or "client_error",
+                    detail=exc.detail,
                 )
             )
         )
@@ -1287,6 +1295,7 @@ def read_command(
                         code="validation_error" if validation else "read_error",
                         classification=exc.category or "client_error",
                         message=str(exc),
+                        detail=exc.detail,
                     )
                 )
             )
@@ -3378,6 +3387,13 @@ def pr_diff_complete_command(
     help="Diff context lines (0-100).",
 )
 @click.option(
+    "--max-diff-chars",
+    type=click.IntRange(0, 5_000_000),
+    default=0,
+    show_default=True,
+    help="Keep at most this many diff characters; 0 keeps the server bound.",
+)
+@click.option(
     "--jira-base-url",
     default=None,
     help="Explicit Jira URL for ticket enrichment (requires the env token flag).",
@@ -3395,6 +3411,7 @@ def pr_review_command(
     markdown: bool,
     no_diff: bool,
     context: int,
+    max_diff_chars: int,
     jira_base_url: str | None,
     jira_token_from_env: bool,
     base_url: str | None,
@@ -3456,6 +3473,7 @@ def pr_review_command(
             jira_base_url=jira_url,
             jira_token=jira_token,
         )
+        packet = bound_diff_text(packet, max_diff_chars)
         output = render_markdown(packet) if markdown else json.dumps(packet)
         tokens = tuple(value for value in (bitbucket_token, jira_token) if value)
         reject_credential_echo(output, tokens=tokens)

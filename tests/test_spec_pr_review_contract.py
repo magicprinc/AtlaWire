@@ -1,8 +1,11 @@
 """Contracts for the review packet's bounds and URL parsing."""
 
+import json
+
 import pytest
 from click.testing import CliRunner
 
+from atlawire import pr_review
 from atlawire.cli import cli
 from atlawire.http import AtlaWireError
 from atlawire.pr_review import (
@@ -143,3 +146,75 @@ def test_markdown_symbols_names_the_display_cap():
     rendered = "\n".join(_render_symbols_markdown(checks))
 
     assert "Showing the first 40 of 41 changed symbols" in rendered
+
+
+def _packet_with(text, *, returned):
+    diff = {
+        "requested": True,
+        "context": 2,
+        "text": text,
+        "text_bytes": returned,
+        "text_returned_bytes": returned,
+        "text_truncated": False,
+    }
+    return {"diff": diff}
+
+
+def test_bound_diff_text_keeps_a_short_diff_untouched():
+    packet = _packet_with("x" * 40, returned=40)
+
+    assert pr_review.bound_diff_text(packet, 0) == packet
+    assert pr_review.bound_diff_text(packet, 40) == packet
+
+
+def test_bound_diff_text_marks_the_cut_and_recounts_bytes():
+    packet = _packet_with("abcdefghij" * 10, returned=100)
+
+    bounded = pr_review.bound_diff_text(packet, 25)
+
+    assert bounded["diff"]["text"] == "abcdefghij" * 2 + "abcde"
+    assert bounded["diff"]["text_truncated"] is True
+    assert bounded["diff"]["text_returned_bytes"] == 25
+    # The unfetched original bound stays visible for reconciliation.
+    assert bounded["diff"]["text_bytes"] == 100
+
+
+def test_bound_diff_text_handles_utf8_without_splitting_a_character():
+    packet = _packet_with("ё" * 30, returned=60)
+
+    bounded = pr_review.bound_diff_text(packet, 10)
+
+    assert bounded["diff"]["text"] == "ё" * 10
+    assert bounded["diff"]["text_returned_bytes"] == 20
+
+
+def test_pr_review_applies_the_diff_budget(monkeypatch):
+    packet = {
+        "diff": {
+            "text": "x" * 500,
+            "text_bytes": 500,
+            "text_returned_bytes": 500,
+            "text_truncated": False,
+        }
+    }
+    monkeypatch.setattr("atlawire.cli.collect_pr_review", lambda *a, **k: packet)
+
+    result = CliRunner().invoke(
+        cli,
+        [
+            "pr-review",
+            "PRJ/widgets",
+            "5",
+            "--max-diff-chars",
+            "100",
+            "--base-url",
+            "https://bb.example.com",
+            "--token-from-env",
+        ],
+        env={"ATLAWIRE_BITBUCKET_TOKEN": "synthetic"},
+    )
+
+    assert result.exit_code == 0, result.output
+    document = json.loads(result.output)
+    assert len(document["diff"]["text"]) == 100
+    assert document["diff"]["text_truncated"] is True

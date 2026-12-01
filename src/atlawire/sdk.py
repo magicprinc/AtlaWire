@@ -200,6 +200,7 @@ class SdkRequestError(AtlaWireError):
                 "code": self.code,
                 "classification": self.classification,
                 "message": self.message,
+                "detail": self.detail,
                 "path": self.path,
                 "content_type": content_type,
                 "body": body,

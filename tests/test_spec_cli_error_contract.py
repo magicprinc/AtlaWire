@@ -24,6 +24,7 @@ CANONICAL_KEYS = {
     "body",
     "body_json",
     "body_truncated",
+    "detail",
 }
 
 

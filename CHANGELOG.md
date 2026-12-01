@@ -10,6 +10,23 @@ installation is from this checkout or from a wheel built here. The entries below
 the read-only surface: the initial command batch, the agent-facing batch (commits
 `2960a43..a4efee1`), and everything added up to `v0.9.1`.
 
+## [0.9.19] - 2026-12-01
+
+### Fixed
+
+- A rejected server read now publishes the documented reason. The `read`,
+  `read-operation` and SDK error envelope gained a bounded, redacted `detail`
+  field, so a Jira 400 shows `Field 'x' does not exist ...` instead of only
+  `HTTP 400: request failed.`. The message stays generic; the reason is a
+  separate field, and a reason that echoes the credential is dropped whole.
+
+### Added
+
+- `pr-review --max-diff-chars N` caps the diff text included in the packet
+  (0 keeps the server bound). The cut is marked with `text_truncated: true` and
+  the returned byte count is recomputed, so a token budget is visible in the
+  packet rather than silent. The rest of the packet already carries its own caps.
+
 ## [0.9.18] - 2026-11-30
 
 ### Fixed

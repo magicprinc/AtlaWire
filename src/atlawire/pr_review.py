@@ -21,7 +21,7 @@ as proven complete.
 import html
 import re
 from collections.abc import Sequence
-from typing import NamedTuple, TypedDict
+from typing import NamedTuple, TypedDict, cast
 from urllib.parse import quote
 
 from atlawire import bitbucket, jira
@@ -483,6 +483,34 @@ def file_links(
         before=_browse_link(base_url, repo, path, at=to_hash) if to_hash else "",
         after=_browse_link(base_url, repo, path, at=from_hash) if from_hash else "",
         diff=f"{compare}#L{line}" if isinstance(line, int) and line > 0 else compare,
+    )
+
+
+def bound_diff_text(packet: PrReviewPacket, limit: int) -> PrReviewPacket:
+    """Trim the diff text to ``limit`` characters and mark the cut.
+
+    The diff text is the only unbounded field of the packet: the description,
+    commit and file rows already carry their own caps. A packager that needs a
+    token budget can therefore bound the whole payload here. ``limit <= 0`` or a
+    diff that already fits returns the packet unchanged, so the server bound is
+    never tightened by accident.
+    """
+    diff = packet["diff"]
+    text = diff["text"]
+    if limit <= 0 or text is None or len(text) <= limit:
+        return packet
+    bounded = text[:limit]
+    return cast(
+        PrReviewPacket,
+        {
+            **packet,
+            "diff": {
+                **diff,
+                "text": bounded,
+                "text_returned_bytes": len(bounded.encode("utf-8")),
+                "text_truncated": True,
+            },
+        },
     )
 
 

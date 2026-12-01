@@ -659,7 +659,9 @@ mix revisions if the pull request changes between them.
 supplies only the repository and ID, never the request destination. JSON is the
 default, `--markdown` renders a review, and combining the two flags fails before
 any request. `--no-diff` skips the diff and leaves counts unknown; `--context`
-is 0–100 (default 2). Jira enrichment is optional: the saved BBK Jira pair is
+is 0–100 (default 2). `--max-diff-chars N` keeps at most N diff characters and
+sets `diff.text_truncated`; 0 keeps the server bound. The diff text dominates the
+payload, so this is the budget knob for a large change. Jira enrichment is optional: the saved BBK Jira pair is
 tried by default, and an absent pair leaves a detected ticket explicitly
 unverified while the Bitbucket packet still succeeds. `--jira-token-from-env`
 with optional `--jira-base-url` selects the Jira environment pair explicitly and
