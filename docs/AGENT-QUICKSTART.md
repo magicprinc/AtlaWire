@@ -140,6 +140,46 @@ list without a request (`atlawire operations` is the CLI form that prints it),
 and `atlawire.describe_operation(id)` returns one operation's method, path,
 arguments, response kind, `command` and `example`.
 
+### In a Python REPL
+
+Three lines are enough to read one resource; the pair is resolved in process and
+never printed:
+
+```python
+import atlawire
+from atlawire.credentials import load_saved_credentials
+p = load_saved_credentials("jira", allow_http_loopback=False)
+d = atlawire.read_operation(
+    "jira.issue.issueidorkey", p.base_url, token=p.token,
+    arguments={"issueIdOrKey": "DEMO-1"},
+)
+```
+
+Practical notes from a REPL session:
+
+- **Translate the example, do not guess kwargs.**
+  `atlawire.describe_operation(id)["example"]` is a ready CLI argv.
+  `--params` maps to `arguments`, `--query` to `query`, `--out` to
+  `destination`; path arguments and query fields are separate, so
+  `bitbucket.repository.raw` takes `projectKey`/`repositorySlug`/`path` as
+  arguments and the commit as `query={"at": "<ref>"}`, not `commitId`.
+- **Do not print a raw object.** One issue is about 28 000 characters and
+  `list_operations()` is about 345 000. Project the fields you need, use
+  `atlawire.compact_json(d)` for a smaller view, or `describe_operation`
+  before reading. A spilled object also burns the agent's context.
+- **Keep JSON escaped on a legacy console.** This host's non-interactive
+  stdout is cp1251, so `ensure_ascii=False` prints mojibake; the default
+  `json.dumps(...)` keeps non-ASCII escaped and stays readable.
+- **Reuse the client when looping.**
+  `atlawire.client_for(product, base_url, token)` returns one read-only
+  client that the caller closes; a fresh `read_operation` per call is
+  simpler and fine for a handful of reads.
+- **Errors are attributes, not text.** Catch `atlawire.AtlaWireError` and
+  read `category`, `http_status` and `detail`; `str(exc)` stays generic by
+  design so a log cannot publish response content. A 4xx carries `detail`
+  when the server documented a reason (currently for HTTP 400; a 404 keeps
+  `detail=None`).
+
 The editable checkout install is not the verified artifact. The exact deployed
 wheel, its SHA-256 and the rollback are in
 [LOCAL-DEPLOY.md](../.development/atlawire-delivery/LOCAL-DEPLOY.md).
