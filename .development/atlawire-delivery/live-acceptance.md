@@ -207,6 +207,28 @@ through the documented current-user query; it is a comment inside the 90-day
 project window. The 0.9.18 product change is the archive-entry boundary and
 transport product context, outside those nodes.
 
+### Live per-operation matrix on 0.9.19
+
+`checks/live_operation_matrix.py` executed every registered GET whose path
+arguments resolve from the curated anchors, once each, read-only, with the saved
+profile. Of 317 operations, 205 were sent and 112 were not: 109 lack a safe
+anchor (the tool refuses before sending) and 3 are the semantic POSTs.
+
+| Outcome | Count | Meaning |
+|---|---|---|
+| 200 | 132 | route returned data for the approved anchors |
+| 4xx | 70 | admin permission or anchor mismatch; no write attempted |
+| 5xx | 2 | Confluence `descendant/type` 501 and `longtask/{id}` 500, server-side |
+| server contract | 1 | Bitbucket `admin/mail-server/sender-address` returns an unquoted string under `application/json`; the envelope still carries the value in `body` |
+| transport/other error | 0 | — |
+
+This is route-level live evidence, not proof that each response shape is
+correct: a 200 confirms the route, the query binding and the reader's decoding,
+while the 70 rejections and 109 unsent rows remain uncovered. The transient
+comment read from the acceptance batch did not reproduce: 20 repeated Jira
+`issue/comment` reads and 15 mixed Jira/Confluence/Bitbucket reads all succeeded
+(0.14-0.24 s, one 1.17 s outlier), and three CLI comment reads exited 0.
+
 ## Detailed evidence and reconciliation
 
 Supply one local JSONL row per case, including blocked ones. Record:
