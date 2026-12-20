@@ -231,6 +231,50 @@ workflow is exercised on the target and explicitly migrated.
       Do not replace a complete snapshot after a partial refresh, expose one credential's
       catalog under another, or fall back to cached content on authorization failure.
 
+## Reference: `mcp-atlassian` (external MCP server, not a port target)
+
+A read-only comparison baseline for the read-side gaps below, not a dependency and not a
+source of copied code. Observed on 2026-12-02 from the project README and its published
+docs site; everything here is what that project claims, not something verified in this
+repository.
+
+- [sooperset/mcp-atlassian](https://github.com/sooperset/mcp-atlassian) — MCP server for
+  Jira and Confluence (Cloud and Server/Data Center), 98 tools in 24 toolsets, MIT,
+  `v0.24.8`. It also writes; AtlaWire stays read-only, so only its read surface matters.
+
+Read-side functions worth evaluating, most useful first. Availability per product and
+version must be checked live before any of these becomes a commitment.
+
+1. `jira_get_issue_development_info(_s)` — the branch, commit, and pull-request links Jira
+   keeps for an issue. This is the missing join between our Jira and Bitbucket readers;
+   today an agent guesses the repository from the issue text.
+2. `confluence_get_page_diff(page_id, from_version, to_version)` — a unified diff between
+   two page versions. We expose `page-version` and `page-history` but no diff, so
+   documentation review means two reads and a manual comparison.
+3. `confluence_get_inline_comments(page_id)` — inline comments with their anchors.
+   `page-comments` returns footer comments only, so inline review feedback stays
+   invisible to an agent reading a page.
+4. `jira_get_project_epic_hierarchy` and `jira_get_cross_project_dependencies` —
+   read-only dependency views assembled from epics and issue links. Boundable for us:
+   fixed JQL plus link expansion, no new transport.
+5. `jira_batch_get_changelogs` — one call for many issues' history. Cloud-only upstream;
+   the Server/DC equivalent has to be per-issue and budgeted, so evaluate the contract,
+   not the backend.
+6. `jira_get_issue_sla` and `jira_get_issue_dates` — time in status, cycle and lead time.
+   Useful for flow questions, but the source differs between Cloud and Server/DC and may
+   be absent on the versions we target.
+7. `confluence_get_space_page_tree` — one bounded space hierarchy instead of walking
+   `children` page by page.
+8. `confluence_get_page_restrictions` — view/edit restrictions as evidence, so an agent
+   can state whether a page is shareable instead of assuming it is.
+9. Patterns to borrow, not features: per-toolset gating (`TOOLSETS`/`ENABLED_TOOLS`) is
+   the same governance idea as our `--catalog` surface, and `content_file` for large
+   bodies keeps page text out of a tool argument.
+
+Not to take: its write tools, transitions, and attachment upload/delete. AtlaWire
+prepares a change and the owner applies it. Its read-only mode is configuration; ours is
+the route allowlist, and that difference is the point.
+
 ## 1. Decisions to lock before code
 
 - [x] Confirm first release product scope: self-hosted Jira, Confluence, and Bitbucket. Keep
